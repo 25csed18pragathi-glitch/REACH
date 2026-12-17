@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 import uuid
 
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
@@ -46,6 +46,22 @@ class User(Base):
         uselist=False,
         cascade="all, delete-orphan",
     )
+    requirements = relationship(
+        "ReceiverRequirement",
+        back_populates="receiver",
+        cascade="all, delete-orphan",
+    )
+    allocations_received = relationship(
+        "ResourceAllocation",
+        foreign_keys="ResourceAllocation.receiver_id",
+        back_populates="receiver",
+        cascade="all, delete-orphan",
+    )
+    notifications = relationship(
+        "Notification",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
 
 
 class ReceiverPreference(Base):
@@ -64,6 +80,15 @@ class ReceiverPreference(Base):
     )
     preferred_radius_km: Mapped[int] = mapped_column(
         Integer, nullable=False, default=12
+    )
+    urgency_level: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="Medium"
+    )
+    beneficiaries_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=25
+    )
+    collection_ready: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

@@ -7,9 +7,43 @@ REACH (Resource Exchange and Community Help) is a full-stack web application bui
 
 ## Tech Stack
 
-- **Frontend:** React, TypeScript, Vite, Tailwind CSS
-- **Backend:** Python, FastAPI, SQLAlchemy
+- **Frontend:** React, TypeScript, Vite, Tailwind CSS, React Router, Axios, Lucide React, Leaflet + OpenStreetMap, Recharts
+- **Backend:** Python, FastAPI, SQLAlchemy, Pydantic, PyJWT, bcrypt
 - **Database:** SQLite (for local demo), structured for PostgreSQL migration via `DATABASE_URL`
+
+## Resource Matching (RM) Module
+
+The RM module connects available donor surplus with eligible receivers while minimizing food/resource wastage and supporting safe partial allocations:
+
+- **Eligibility Filters:** Checks `Available` status, `remainingQuantity > 0`, matching category, non-expired `pickupDeadline` / `foodSafety.expiresAt`, Haversine distance within receiver's `1–50 km` radius, and collection feasibility.
+- **Weighted Scoring (`0–100%`):** Combines receiver urgency (`25 pts`), beneficiaries served (`20 pts`), shortage & coverage fit (`20 pts`), expiry/pickup urgency (`15 pts`), bounded distance & collection readiness (`12 pts`), and wait-time fairness (`8 pts`), returning human-readable match reasons.
+- **Atomic Partial Allocation:** Uses conditional SQL `UPDATE` + transaction rollback to support multiple partial allocations without oversubscription, race conditions, or duplicate allocations.
+- **Privacy & Notifications:** Pre-allocation views mask street-level donor/receiver locations (`approximateLocation`) and emit deduplicated in-app notifications on recommendations, requests, status updates, and allocations.
+
+## API Endpoints
+
+### Health & Auth
+- `GET /health` — Service & database health check
+- `POST /auth/register` — Register Donor, Receiver, or Volunteer
+- `POST /auth/login` — Login and receive JWT Bearer token
+- `POST /auth/forgot-password` — Request password reset
+- `GET /auth/me` — Current user profile
+
+### Donations, Receiver & Requests
+- `GET /donations/my`, `POST /donations`, `PUT /donations/{id}`, `PATCH /donations/{id}/status`, `DELETE /donations/{id}`
+- `GET /donations/requests`, `GET /donations/nearby`
+- `GET /receiver/profile`, `PUT /receiver/profile`
+- `GET /receiver/requirements`, `POST /receiver/requirements`, `DELETE /receiver/requirements/{id}`
+- `GET /requests/my`, `POST /requests`, `PATCH /requests/{id}/status`
+
+### Resource Matching (RM) & Notifications
+- `GET /matching/recommendations` — Scored eligible donation recommendations for a receiver
+- `GET /matching/donations/{donation_id}/receivers` — Ranked eligible receivers for a donation
+- `POST /matching/allocate` — Atomic partial/full resource allocation
+- `GET /matching/history` — Role-scoped allocation history
+- `GET /matching/allocations/{allocation_id}` — Detailed allocation & match score explanation
+- `GET /matching/summary` — Aggregate RM dashboard analytics
+- `GET /notifications`, `PATCH /notifications/{id}/read`, `PATCH /notifications/read-all`
 
 ## Project Structure
 
@@ -17,16 +51,32 @@ REACH (Resource Exchange and Community Help) is a full-stack web application bui
 REACH/
 ├── backend/
 │   ├── app/
-│   │   ├── api/routes/health.py   # GET /health endpoint
-│   │   ├── core/config.py         # Environment & app configuration
-│   │   └── db/session.py          # SQLAlchemy engine & session setup
+│   │   ├── api/routes/
+│   │   │   ├── auth.py            # Auth & JWT endpoints
+│   │   │   ├── donations.py       # Donation CRUD, nearby & requests
+│   │   │   ├── health.py          # GET /health endpoint
+│   │   │   ├── matching.py        # Resource Matching (RM) endpoints
+│   │   │   ├── notifications.py   # Deduplicated in-app notifications
+│   │   │   ├── receiver.py        # Receiver profile & requirements
+│   │   │   └── requests.py        # Resource requests & status transitions
+│   │   ├── core/                  # Config & JWT/RBAC security
+│   │   ├── db/                    # SQLAlchemy session & demo seeder
+│   │   ├── models/                # User, Donation, Request, RM & Notification models
+│   │   ├── schemas/               # Pydantic request/response schemas
+│   │   └── services/              # Matching engine, atomic allocator, geo, serializers
+│   ├── tests/
+│   │   ├── test_api.py            # Core API & auth tests
+│   │   └── test_matching.py       # 12 RM & concurrency tests
 │   ├── main.py                    # FastAPI application entrypoint
 │   └── requirements.txt           # Python dependencies
 ├── frontend/
 │   ├── src/
-│   │   ├── lib/api.ts             # Frontend API client
-│   │   ├── App.tsx                # REACH landing page
-│   │   ├── index.css              # Tailwind CSS entrypoint
+│   │   ├── api/                   # Axios client + auth, donation, receiver, matching, notification APIs
+│   │   ├── components/            # Layout, Navbar (with notifications), Sidebar, MapView, UI kit
+│   │   ├── context/               # AuthContext & ToastContext
+│   │   ├── pages/                 # Landing, Auth, Donor, Receiver, Volunteer & Matching Dashboards
+│   │   ├── types/                 # TypeScript domain interfaces
+│   │   ├── App.tsx                # React Router routes
 │   │   └── main.tsx               # React entrypoint
 │   ├── index.html
 │   ├── package.json

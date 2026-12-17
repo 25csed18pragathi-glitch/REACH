@@ -1,12 +1,15 @@
 import {
   CheckCircle2,
+  ClipboardCheck,
   Clock,
   Compass,
   History,
-  MapPin,
   PackageOpen,
+  Plus,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
+  Trash2,
   UserCheck,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
@@ -18,11 +21,15 @@ import {
   Tooltip,
 } from "recharts";
 import { extractApiErrorMessage } from "../api/client";
+import { getMatchingRecommendations } from "../api/matchingApi";
 import {
   createDonationRequest,
+  createReceiverRequirement,
+  deleteReceiverRequirement,
   fetchMyRequests,
   fetchNearbyDonations,
   fetchReceiverProfile,
+  fetchReceiverRequirements,
   saveReceiverProfile,
 } from "../api/receiverApi";
 import { DashboardLayout } from "../components/layout/DashboardLayout";
@@ -36,7 +43,7 @@ import {
 } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
 import { Card, CardHeader, StatCard } from "../components/ui/Card";
-import { Input } from "../components/ui/Input";
+import { Input, Select } from "../components/ui/Input";
 import { Modal } from "../components/ui/Modal";
 import { PageLoader } from "../components/ui/Spinner";
 import { EmptyState, ErrorState } from "../components/ui/StateViews";
@@ -47,10 +54,20 @@ import type {
   Donation,
   DonationCategory,
   DonationRequest,
+  MatchRecommendation,
   ReceiverProfile,
+  ReceiverRequirement,
+  RecommendationsResponse,
+  UrgencyLevel,
 } from "../types";
 
-type ReceiverTab = "nearby" | "requests" | "history" | "profile";
+type ReceiverTab =
+  | "matches"
+  | "nearby"
+  | "requirements"
+  | "requests"
+  | "history"
+  | "profile";
 
 const ALL_CATEGORIES: DonationCategory[] = ["Food", "Clothes", "Essentials"];
 const CHART_COLORS = ["#059669", "#0284c7", "#d97706"];
@@ -59,13 +76,16 @@ export function ReceiverDashboard() {
   const { user } = useAuth();
   const toast = useToast();
 
-  const [activeTab, setActiveTab] = useState<ReceiverTab>("nearby");
+  const [activeTab, setActiveTab] = useState<ReceiverTab>("matches");
   const [profile, setProfile] = useState<ReceiverProfile | null>(null);
   const [nearbyDonations, setNearbyDonations] = useState<Donation[]>([]);
+  const [recommendationsData, setRecommendationsData] =
+    useState<RecommendationsResponse | null>(null);
+  const [requirements, setRequirements] = useState<ReceiverRequirement[]>([]);
   const [requests, setRequests] = useState<DonationRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [usingMockData, setUsingMockData] = useState(false);
+  const [rmError, setRmError] = useState<string | null>(null);
 
   // Nearby filters
   const [searchQuery, setSearchQuery] = useState("");
@@ -79,8 +99,29 @@ export function ReceiverDashboard() {
   const [requestNotes, setRequestNotes] = useState("");
   const [requesting, setRequesting] = useState(false);
 
+  // New Receiver Requirement Form
+  const [reqCategory, setReqCategory] = useState<DonationCategory>("Food");
+  const [reqNeededQty, setReqNeededQty] = useState("25");
+  const [reqUrgency, setReqUrgency] = useState<UrgencyLevel>("High");
+  const [reqBeneficiaries, setReqBeneficiaries] = useState("40");
+  const [reqCollectionReady, setReqCollectionReady] = useState(true);
+  const [reqDescNotes, setReqDescNotes] = useState("");
+  const [savingReq, setSavingReq] = useState(false);
+
   // Profile saving
   const [savingProfile, setSavingProfile] = useState(false);
+
+  const loadRecommendations = useCallback(async (radiusOverride?: number) => {
+    setRmError(null);
+    try {
+      const recRes = await getMatchingRecommendations(radiusOverride);
+      setRecommendationsData(recRes);
+    } catch (err) {
+      setRmError(
+        extractApiErrorMessage(err, "Unable to fetch matching recommendations.")
+      );
+    }
+  }, []);
 
   const loadDashboard = useCallback(async () => {
     setLoading(true);
@@ -89,19 +130,22 @@ export function ReceiverDashboard() {
       const profRes = await fetchReceiverProfile(user);
       setProfile(profRes.data);
 
-      const [nearbyRes, reqRes] = await Promise.all([
+      const [nearbyRes, reqRes, reqNeedRes] = await Promise.all([
         fetchNearbyDonations(profRes.data),
         fetchMyRequests(user),
+        fetchReceiverRequirements().catch(() => [] as ReceiverRequirement[]),
       ]);
       setNearbyDonations(nearbyRes.data);
       setRequests(reqRes.data);
-      setUsingMockData(profRes.isMock || nearbyRes.isMock || reqRes.isMock);
+      setRequirements(reqNeedRes);
+
+      await loadRecommendations(profRes.data.preferredRadiusKm);
     } catch (err) {
       setError(extractApiErrorMessage(err, "Failed to load receiver workspace."));
     } finally {
       setLoading(false);
     }
-  }, [user]);
+  }, [user, loadRecommendations]);
 
   useEffect(() => {
     loadDashboard();
@@ -111,6 +155,7 @@ export function ReceiverDashboard() {
     try {
       const nearbyRes = await fetchNearbyDonations(nextProfile);
       setNearbyDonations(nearbyRes.data);
+      await loadRecommendations(nextProfile.preferredRadiusKm);
     } catch (err) {
       toast.error("Search Failed", extractApiErrorMessage(err));
     }
@@ -152,9 +197,89 @@ export function ReceiverDashboard() {
     }
   };
 
+  const handleCreateRequirement = async (e: FormEvent) => {
+    e.preventDefault();
+    const qty = Number(reqNeededQty);
+    const ben = Number(reqBeneficiaries);
+    if (!Number.isFinite(qty) || qty <= 0) {
+      toast.error("Invalid Quantity", "Enter a positive required quantity.");
+      return;
+    }
+    if (!Number.isFinite(ben) || ben < 1) {
+      toast.error("Invalid Beneficiaries", "Beneficiaries must be at least 1.");
+      return;
+    }
+
+    setSavingReq(true);
+    try {
+      const created = await createReceiverRequirement({
+        category: reqCategory,
+        requiredQuantity: qty,
+        urgency: reqUrgency,
+        beneficiariesCount: ben,
+        collectionReady: reqCollectionReady,
+        notes: reqDescNotes.trim() || undefined,
+      });
+      setRequirements((prev) => [created, ...prev]);
+      setReqDescNotes("");
+      await loadRecommendations(profile?.preferredRadiusKm);
+      toast.success(
+        "Requirement Added",
+        `${created.requiredQuantity} ${created.category} (${created.urgency} urgency)`
+      );
+    } catch (err) {
+      toast.error("Failed to Add Requirement", extractApiErrorMessage(err));
+    } finally {
+      setSavingReq(false);
+    }
+  };
+
+  const handleDeleteRequirement = async (id: string) => {
+    try {
+      await deleteReceiverRequirement(id);
+      setRequirements((prev) => prev.filter((r) => r.id !== id));
+      await loadRecommendations(profile?.preferredRadiusKm);
+      toast.info("Requirement Removed");
+    } catch (err) {
+      toast.error("Delete Failed", extractApiErrorMessage(err));
+    }
+  };
+
   const openDonationModal = (donation: Donation) => {
     setSelectedDonation(donation);
     setRequestQty(String(Math.min(10, donation.remainingQuantity)));
+    setRequestNotes("");
+  };
+
+  const openRecommendationModal = (rec: MatchRecommendation) => {
+    const matchedDonation: Donation = {
+      id: rec.donationId,
+      donorId: "",
+      donorName: rec.donorName,
+      title: rec.title,
+      category: rec.category,
+      quantity: rec.totalQuantity,
+      remainingQuantity: rec.availableQuantity,
+      unit: rec.unit,
+      description: rec.reasons.join(" · "),
+      condition: rec.condition,
+      location: rec.approximateLocation,
+      coordinates: rec.coordinates,
+      pickupDeadline: rec.pickupDeadline,
+      status: "Available",
+      foodSafety: rec.foodSafety,
+      createdAt: rec.pickupDeadline,
+      distanceKm: rec.distanceKm,
+    };
+    setSelectedDonation(matchedDonation);
+    setRequestQty(
+      String(
+        Math.max(
+          1,
+          Math.min(rec.requiredQuantity, rec.availableQuantity)
+        )
+      )
+    );
     setRequestNotes("");
   };
 
@@ -185,6 +310,7 @@ export function ReceiverDashboard() {
         user
       );
       setRequests((prev) => [res.data, ...prev]);
+      await loadRecommendations(profile?.preferredRadiusKm);
       toast.success(
         "Request Submitted",
         `Requested ${qty} ${selectedDonation.unit} of ${selectedDonation.title}.`
@@ -229,12 +355,26 @@ export function ReceiverDashboard() {
     })).filter((entry) => entry.value > 0);
   }, [receivedHistory]);
 
+  const recommendations = recommendationsData?.recommendations ?? [];
+
   const navItems: SidebarNavItem[] = [
     {
+      id: "matches",
+      label: "Smart Matches",
+      icon: <Sparkles className="h-4 w-4" />,
+      badge: recommendations.length,
+    },
+    {
       id: "nearby",
-      label: "Nearby Donations",
+      label: "Nearby Map",
       icon: <Compass className="h-4 w-4" />,
       badge: nearbyDonations.length,
+    },
+    {
+      id: "requirements",
+      label: "My Requirements",
+      icon: <ClipboardCheck className="h-4 w-4" />,
+      badge: requirements.filter((r) => r.status !== "Fulfilled").length,
     },
     {
       id: "requests",
@@ -287,7 +427,9 @@ export function ReceiverDashboard() {
     {
       key: "pickup",
       header: "Pickup Location",
-      render: (r) => <span className="text-xs text-slate-600">{r.pickupLocation}</span>,
+      render: (r) => (
+        <span className="text-xs text-slate-600">{r.pickupLocation}</span>
+      ),
     },
     {
       key: "status",
@@ -306,8 +448,7 @@ export function ReceiverDashboard() {
       activeNavId={activeTab}
       onSelectNav={(id) => setActiveTab(id as ReceiverTab)}
       pageTitle="Receiver Dashboard"
-      pageDescription="Discover nearby surplus donations within your search radius and track allocations."
-      usingMockData={usingMockData}
+      pageDescription="Smart weighted resource recommendations, distance matching, and allocation tracking."
       headerAction={
         profile && (
           <Button
@@ -327,16 +468,25 @@ export function ReceiverDashboard() {
         <ErrorState message={error} onRetry={loadDashboard} />
       ) : (
         <>
-          {/* Nearby Donations Tab */}
-          {activeTab === "nearby" && (
+          {/* Smart RM Recommendations Tab */}
+          {activeTab === "matches" && (
             <div className="space-y-6">
               <div className="grid sm:grid-cols-3 gap-4">
                 <StatCard
-                  label="Nearby Matches"
-                  value={filteredNearby.length}
-                  helper={`Within ${profile.preferredRadiusKm} km`}
-                  icon={<MapPin className="h-5 w-5" />}
+                  label="Recommended Matches"
+                  value={recommendations.length}
+                  helper={`Scored within ${profile.preferredRadiusKm} km`}
+                  icon={<Sparkles className="h-5 w-5" />}
                   tone="emerald"
+                />
+                <StatCard
+                  label="Open Requirements"
+                  value={
+                    requirements.filter((r) => r.status !== "Fulfilled").length
+                  }
+                  helper="Active category needs"
+                  icon={<ClipboardCheck className="h-5 w-5" />}
+                  tone="sky"
                 />
                 <StatCard
                   label="Active Requests"
@@ -347,18 +497,333 @@ export function ReceiverDashboard() {
                   }
                   helper="Pending or ready for pickup"
                   icon={<Clock className="h-5 w-5" />}
-                  tone="sky"
-                />
-                <StatCard
-                  label="Received Shipments"
-                  value={receivedHistory.length}
-                  helper="Completed community handoffs"
-                  icon={<CheckCircle2 className="h-5 w-5" />}
                   tone="amber"
                 />
               </div>
 
-              {/* Quick Radius & Category Controls */}
+              {rmError ? (
+                <ErrorState
+                  title="Matching Engine Error"
+                  message={rmError}
+                  onRetry={() => loadRecommendations(profile.preferredRadiusKm)}
+                />
+              ) : recommendationsData && !recommendationsData.hasRequirements ? (
+                <EmptyState
+                  title="No receiver requirements configured"
+                  description="Select at least one required category in your profile or add an explicit requirement so the matching engine can recommend resources."
+                  action={
+                    <Button
+                      size="sm"
+                      onClick={() => setActiveTab("requirements")}
+                    >
+                      Add Requirement
+                    </Button>
+                  }
+                />
+              ) : recommendations.length === 0 ? (
+                <EmptyState
+                  title="No matching resources available right now"
+                  description={
+                    recommendationsData?.diagnostics
+                      ? `Checked ${recommendationsData.diagnostics.totalActiveDonations} listings: ${recommendationsData.diagnostics.outsideRadiusFiltered} outside ${profile.preferredRadiusKm} km, ${recommendationsData.diagnostics.categoryMismatchFiltered} category mismatch, ${recommendationsData.diagnostics.expiredFiltered} expired.`
+                      : "Try increasing your preferred search radius or adding more categories."
+                  }
+                  icon={<PackageOpen className="h-5 w-5" />}
+                  action={
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setActiveTab("profile")}
+                    >
+                      Adjust Radius &amp; Categories
+                    </Button>
+                  }
+                />
+              ) : (
+                <>
+                  <MapView
+                    center={profile.coordinates}
+                    radiusKm={profile.preferredRadiusKm}
+                    zoom={12}
+                    markers={recommendations.map((rec) => ({
+                      id: rec.donationId,
+                      coordinates: rec.coordinates,
+                      title: `${rec.title} (${rec.matchScore}% match)`,
+                      subtitle: `${rec.availableQuantity} ${rec.unit} · ~${rec.distanceKm} km · ${rec.approximateLocation}`,
+                      tone: "emerald",
+                    }))}
+                    onMarkerClick={(id) => {
+                      const found = recommendations.find(
+                        (r) => r.donationId === id
+                      );
+                      if (found && !found.alreadyRequested) {
+                        openRecommendationModal(found);
+                      }
+                    }}
+                    heightClassName="h-64"
+                  />
+
+                  <div className="grid md:grid-cols-2 gap-4">
+                    {recommendations.map((rec) => (
+                      <Card
+                        key={rec.donationId}
+                        className="flex flex-col justify-between border-emerald-200/70"
+                      >
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <Badge tone={getCategoryTone(rec.category)}>
+                                {rec.category}
+                              </Badge>
+                              <Badge tone="emerald">
+                                Match Score: {rec.matchScore}%
+                              </Badge>
+                            </div>
+                            <span className="text-xs font-semibold text-sky-700 bg-sky-50 border border-sky-200 px-2.5 py-0.5 rounded-full">
+                              {rec.distanceKm} km away
+                            </span>
+                          </div>
+
+                          <h3 className="mt-3 text-lg font-semibold text-slate-900">
+                            {rec.title}
+                          </h3>
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            Donor: {rec.donorName} · Zone:{" "}
+                            {rec.approximateLocation}
+                          </p>
+
+                          <div className="mt-3 grid grid-cols-2 gap-2 text-xs bg-slate-50 border border-slate-100 rounded-lg p-3">
+                            <div>
+                              <span className="text-slate-400 block">
+                                Available Quantity
+                              </span>
+                              <strong className="text-emerald-700">
+                                {rec.availableQuantity} {rec.unit}
+                              </strong>
+                            </div>
+                            <div>
+                              <span className="text-slate-400 block">
+                                Your Required Qty
+                              </span>
+                              <strong className="text-slate-900">
+                                {rec.requiredQuantity} {rec.unit}
+                              </strong>
+                            </div>
+                            <div>
+                              <span className="text-slate-400 block">
+                                Pickup Deadline
+                              </span>
+                              <strong className="text-slate-900">
+                                {new Date(rec.pickupDeadline).toLocaleString()}
+                              </strong>
+                            </div>
+                            <div>
+                              <span className="text-slate-400 block">
+                                Expiry Time
+                              </span>
+                              <strong className="text-slate-900">
+                                {new Date(rec.expiryTime).toLocaleString()}
+                              </strong>
+                            </div>
+                          </div>
+
+                          <div className="mt-3 space-y-1">
+                            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                              Why Recommended
+                            </p>
+                            <ul className="space-y-1">
+                              {rec.reasons.slice(0, 4).map((reason, idx) => (
+                                <li
+                                  key={idx}
+                                  className="text-xs text-slate-700 flex items-start gap-1.5"
+                                >
+                                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                                  <span>{reason}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        </div>
+
+                        <div className="mt-4 pt-4 border-t border-slate-100 flex items-center justify-between gap-2">
+                          <span className="text-[11px] text-slate-500">
+                            Urgency: {rec.scoreBreakdown.urgency} · Need Fit:{" "}
+                            {rec.scoreBreakdown.shortageAndCoverage} · Expiry:{" "}
+                            {rec.scoreBreakdown.expiryPriority}
+                          </span>
+                          {rec.alreadyRequested ? (
+                            <Badge tone="sky">Already Requested</Badge>
+                          ) : (
+                            <Button
+                              size="sm"
+                              onClick={() => openRecommendationModal(rec)}
+                            >
+                              Request Resource
+                            </Button>
+                          )}
+                        </div>
+                      </Card>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* Receiver Requirements Tab */}
+          {activeTab === "requirements" && (
+            <div className="space-y-6">
+              <Card padding="lg">
+                <CardHeader
+                  title="Add Resource Requirement"
+                  subtitle="Define urgency, beneficiaries, and quantities so donors and the RM engine prioritize your need."
+                />
+                <form onSubmit={handleCreateRequirement} className="space-y-4">
+                  <div className="grid sm:grid-cols-4 gap-4">
+                    <Select
+                      label="Category"
+                      value={reqCategory}
+                      onChange={(e) =>
+                        setReqCategory(e.target.value as DonationCategory)
+                      }
+                      options={[
+                        { value: "Food", label: "Food" },
+                        { value: "Clothes", label: "Clothes" },
+                        { value: "Essentials", label: "Essentials" },
+                      ]}
+                    />
+                    <Input
+                      label="Required Quantity"
+                      type="number"
+                      min={1}
+                      required
+                      value={reqNeededQty}
+                      onChange={(e) => setReqNeededQty(e.target.value)}
+                    />
+                    <Select
+                      label="Urgency Level"
+                      value={reqUrgency}
+                      onChange={(e) =>
+                        setReqUrgency(e.target.value as UrgencyLevel)
+                      }
+                      options={[
+                        { value: "Low", label: "Low" },
+                        { value: "Medium", label: "Medium" },
+                        { value: "High", label: "High" },
+                        { value: "Critical", label: "Critical" },
+                      ]}
+                    />
+                    <Input
+                      label="Beneficiaries"
+                      type="number"
+                      min={1}
+                      required
+                      value={reqBeneficiaries}
+                      onChange={(e) => setReqBeneficiaries(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <label className="inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={reqCollectionReady}
+                        onChange={(e) =>
+                          setReqCollectionReady(e.target.checked)
+                        }
+                        className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                      />
+                      Ready for immediate pickup / collection
+                    </label>
+                    <div className="flex-1 max-w-md">
+                      <Input
+                        label="Notes (Optional)"
+                        placeholder="Distribution schedule or storage notes"
+                        value={reqDescNotes}
+                        onChange={(e) => setReqDescNotes(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end">
+                    <Button
+                      type="submit"
+                      loading={savingReq}
+                      icon={<Plus className="h-4 w-4" />}
+                    >
+                      Save Requirement
+                    </Button>
+                  </div>
+                </form>
+              </Card>
+
+              {requirements.length === 0 ? (
+                <EmptyState
+                  title="No explicit requirements added"
+                  description="Add a category requirement above to receive tailored match scores."
+                />
+              ) : (
+                <div className="grid md:grid-cols-2 gap-4">
+                  {requirements.map((req) => (
+                    <Card
+                      key={req.id}
+                      className="flex items-start justify-between gap-4"
+                    >
+                      <div className="space-y-1.5">
+                        <div className="flex items-center gap-2">
+                          <Badge tone={getCategoryTone(req.category)}>
+                            {req.category}
+                          </Badge>
+                          <Badge
+                            tone={
+                              req.urgency === "Critical" || req.urgency === "High"
+                                ? "amber"
+                                : "slate"
+                            }
+                          >
+                            {req.urgency} Urgency
+                          </Badge>
+                          <Badge
+                            tone={
+                              req.status === "Fulfilled" ? "emerald" : "sky"
+                            }
+                          >
+                            {req.status}
+                          </Badge>
+                        </div>
+                        <p className="text-sm font-semibold text-slate-900">
+                          Need {req.requiredQuantity} units · Fulfilled:{" "}
+                          {req.fulfilledQuantity}
+                        </p>
+                        <p className="text-xs text-slate-600">
+                          Beneficiaries: {req.beneficiariesCount} ·{" "}
+                          {req.collectionReady
+                            ? "Collection ready"
+                            : "Pickup scheduling needed"}
+                        </p>
+                        {req.notes && (
+                          <p className="text-xs text-slate-500">{req.notes}</p>
+                        )}
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-rose-600 hover:bg-rose-50"
+                        icon={<Trash2 className="h-3.5 w-3.5" />}
+                        onClick={() => handleDeleteRequirement(req.id)}
+                      >
+                        Remove
+                      </Button>
+                    </Card>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Nearby Donations Map Tab */}
+          {activeTab === "nearby" && (
+            <div className="space-y-6">
               <Card>
                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                   <div className="space-y-1">
@@ -419,7 +884,6 @@ export function ReceiverDashboard() {
                 </div>
               </Card>
 
-              {/* Map + Search Filter */}
               <MapView
                 center={profile.coordinates}
                 radiusKm={profile.preferredRadiusKm}
@@ -529,7 +993,7 @@ export function ReceiverDashboard() {
                 data={requests}
                 rowKey={(r) => r.id}
                 emptyTitle="No requests submitted yet"
-                emptyDescription="Browse nearby donations to request full or partial quantities."
+                emptyDescription="Browse smart matches to request full or partial quantities."
               />
             </div>
           )}
@@ -594,8 +1058,8 @@ export function ReceiverDashboard() {
           {activeTab === "profile" && (
             <Card padding="lg">
               <CardHeader
-                title="Receiver Profile & Preferences"
-                subtitle="Configure your organization location, needed resource categories, and 1–50 km search radius."
+                title="Receiver Profile & Matching Preferences"
+                subtitle="Configure your organization location, urgency, beneficiaries, and 1–50 km search radius."
               />
               <form onSubmit={handleSaveProfile} className="space-y-6">
                 <div className="grid md:grid-cols-2 gap-4">
@@ -634,6 +1098,51 @@ export function ReceiverDashboard() {
                       setProfile({ ...profile, address: e.target.value })
                     }
                   />
+                </div>
+
+                <div className="grid sm:grid-cols-3 gap-4 items-end">
+                  <Select
+                    label="Default Urgency Level"
+                    value={profile.urgencyLevel || "Medium"}
+                    onChange={(e) =>
+                      setProfile({
+                        ...profile,
+                        urgencyLevel: e.target.value as UrgencyLevel,
+                      })
+                    }
+                    options={[
+                      { value: "Low", label: "Low" },
+                      { value: "Medium", label: "Medium" },
+                      { value: "High", label: "High" },
+                      { value: "Critical", label: "Critical" },
+                    ]}
+                  />
+                  <Input
+                    label="Beneficiaries Served"
+                    type="number"
+                    min={1}
+                    value={profile.beneficiariesCount ?? 25}
+                    onChange={(e) =>
+                      setProfile({
+                        ...profile,
+                        beneficiariesCount: Number(e.target.value) || 1,
+                      })
+                    }
+                  />
+                  <label className="inline-flex items-center gap-2 text-sm text-slate-700 pb-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={profile.collectionReady ?? true}
+                      onChange={(e) =>
+                        setProfile({
+                          ...profile,
+                          collectionReady: e.target.checked,
+                        })
+                      }
+                      className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                    />
+                    Collection Ready
+                  </label>
                 </div>
 
                 <div>

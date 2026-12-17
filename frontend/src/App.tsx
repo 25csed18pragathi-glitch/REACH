@@ -4,6 +4,7 @@ import { ToastContainer } from "./components/ui/ToastContainer";
 import { AuthPage } from "./pages/AuthPage";
 import { DonorDashboard } from "./pages/DonorDashboard";
 import { LandingPage } from "./pages/LandingPage";
+import { MatchingDashboard } from "./pages/MatchingDashboard";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { ReceiverDashboard } from "./pages/ReceiverDashboard";
 import { VolunteerPage } from "./pages/VolunteerPage";
@@ -43,6 +44,17 @@ export function App() {
           element={
             <ProtectedRoute allowedRoles={["volunteer"]}>
               <VolunteerPage />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/matching"
+          element={
+            <ProtectedRoute
+              allowedRoles={["donor", "receiver", "volunteer", "admin"]}
+            >
+              <MatchingDashboard />
             </ProtectedRoute>
           }
         />

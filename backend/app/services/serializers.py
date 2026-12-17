@@ -4,12 +4,19 @@ from datetime import datetime, timezone
 import json
 
 from app.models.donation import Donation
+from app.models.matching import Notification, ReceiverRequirement, ResourceAllocation
 from app.models.request import DonationRequest
 from app.models.user import ReceiverPreference, User
 from app.schemas.auth import GeoCoordinatesSchema, UserOut
 from app.schemas.donation import DonationOut, FoodSafetyDetailsSchema
+from app.schemas.matching import (
+    AllocationOut,
+    NotificationOut,
+    ReceiverRequirementOut,
+)
 from app.schemas.receiver import ReceiverProfileSchema
 from app.schemas.request import DonationRequestOut
+from app.services.geo import mask_location_for_privacy
 
 
 def parse_optional_iso(value: str | None) -> datetime | None:
@@ -130,4 +137,83 @@ def serialize_receiver_profile(
         coordinates=GeoCoordinatesSchema(lat=user.lat, lng=user.lng),
         requiredCategories=categories,
         preferredRadiusKm=pref.preferred_radius_km,
+        urgencyLevel=pref.urgency_level,  # type: ignore[arg-type]
+        beneficiariesCount=pref.beneficiaries_count,
+        collectionReady=pref.collection_ready,
+    )
+
+
+def serialize_requirement(req: ReceiverRequirement) -> ReceiverRequirementOut:
+    return ReceiverRequirementOut(
+        id=req.id,
+        receiverId=req.receiver_id,
+        category=req.category,  # type: ignore[arg-type]
+        requiredQuantity=req.required_quantity,
+        fulfilledQuantity=req.fulfilled_quantity,
+        remainingRequired=max(0.0, req.required_quantity - req.fulfilled_quantity),
+        urgency=req.urgency,  # type: ignore[arg-type]
+        beneficiariesCount=req.beneficiaries_count,
+        collectionReady=req.collection_ready,
+        notes=req.notes,
+        status=req.status,  # type: ignore[arg-type]
+        createdAt=req.created_at.isoformat(),
+    )
+
+
+def serialize_allocation(
+    alloc: ResourceAllocation, include_exact_location: bool = True
+) -> AllocationOut:
+    donation = alloc.donation
+    receiver = alloc.receiver
+    donor = donation.donor if donation else None
+
+    try:
+        reasons = json.loads(alloc.match_reasons)
+    except json.JSONDecodeError:
+        reasons = []
+
+    raw_loc = donation.location if donation else ""
+    approx_loc = mask_location_for_privacy(raw_loc)
+
+    return AllocationOut(
+        id=alloc.id,
+        donationId=alloc.donation_id,
+        donationTitle=donation.title if donation else "Donation",
+        donationCategory=(
+            donation.category if donation else "Essentials"
+        ),  # type: ignore[arg-type]
+        donorId=donation.donor_id if donation else "",
+        donorName=(donor.organization or donor.name) if donor else "Community Donor",
+        receiverId=alloc.receiver_id,
+        receiverName=(
+            (receiver.organization or receiver.name)
+            if receiver
+            else "Community Receiver"
+        ),
+        requestId=alloc.request_id,
+        requirementId=alloc.requirement_id,
+        requestedQuantity=alloc.requested_quantity,
+        allocatedQuantity=alloc.allocated_quantity,
+        unit=donation.unit if donation else "units",
+        distanceKm=alloc.distance_km,
+        matchScore=alloc.match_score,
+        reasons=reasons,
+        status=alloc.status,  # type: ignore[arg-type]
+        pickupLocation=raw_loc if include_exact_location else approx_loc,
+        approximateLocation=approx_loc,
+        notes=alloc.notes,
+        createdAt=alloc.created_at.isoformat(),
+        updatedAt=alloc.updated_at.isoformat(),
+    )
+
+
+def serialize_notification(note: Notification) -> NotificationOut:
+    return NotificationOut(
+        id=note.id,
+        eventType=note.event_type,
+        title=note.title,
+        message=note.message,
+        relatedEntityId=note.related_entity_id,
+        isRead=note.is_read,
+        createdAt=note.created_at.isoformat(),
     )

@@ -1,8 +1,10 @@
 import type {
   CreateRequestPayload,
+  CreateRequirementPayload,
   Donation,
   DonationRequest,
   ReceiverProfile,
+  ReceiverRequirement,
   User,
 } from "../types";
 import { mockStore } from "../mocks/mockData";
@@ -99,4 +101,29 @@ export async function createDonationRequest(
     }
     throw error;
   }
+}
+
+export async function fetchReceiverRequirements(): Promise<
+  ReceiverRequirement[]
+> {
+  const { data } = await apiClient.get<ReceiverRequirement[]>(
+    "/receiver/requirements"
+  );
+  return data;
+}
+
+export async function createReceiverRequirement(
+  payload: CreateRequirementPayload
+): Promise<ReceiverRequirement> {
+  const { data } = await apiClient.post<ReceiverRequirement>(
+    "/receiver/requirements",
+    payload
+  );
+  return data;
+}
+
+export async function deleteReceiverRequirement(
+  requirementId: string
+): Promise<void> {
+  await apiClient.delete(`/receiver/requirements/${requirementId}`);
 }

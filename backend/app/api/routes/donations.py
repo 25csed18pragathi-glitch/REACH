@@ -16,6 +16,7 @@ from app.schemas.donation import (
 )
 from app.schemas.request import DonationRequestOut
 from app.services.geo import haversine_distance_km
+from app.services.notification_service import create_notification
 from app.services.serializers import (
     parse_optional_iso,
     serialize_donation,
@@ -241,9 +242,32 @@ def update_donation_status(
 ) -> DonationOut:
     """Update a donation's lifecycle status."""
     donation = _get_owned_donation(donation_id, current_user, db)
+    prev_status = donation.status
     donation.status = payload.status
     if payload.status == "Picked Up":
         donation.remaining_quantity = 0.0
+
+    if prev_status != payload.status:
+        active_requests = (
+            db.query(DonationRequest)
+            .filter(
+                DonationRequest.donation_id == donation.id,
+                DonationRequest.status.in_(["Pending", "Approved", "In Transit"]),
+            )
+            .all()
+        )
+        for req in active_requests:
+            create_notification(
+                db,
+                user_id=req.receiver_id,
+                event_type="PICKUP_AVAILABILITY_CHANGED",
+                title="Pickup Availability Updated",
+                message=(
+                    f"'{donation.title}' status changed from {prev_status} to {payload.status}."
+                ),
+                related_entity_id=donation.id,
+                dedupe_key=f"pickup:{donation.id}:{payload.status}:{req.receiver_id}",
+            )
 
     db.commit()
     db.refresh(donation)

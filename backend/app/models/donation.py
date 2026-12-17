@@ -55,6 +55,11 @@ class Donation(Base):
         back_populates="donation",
         cascade="all, delete-orphan",
     )
+    allocations = relationship(
+        "ResourceAllocation",
+        back_populates="donation",
+        cascade="all, delete-orphan",
+    )
 
 
 class FoodSafetyDetail(Base):

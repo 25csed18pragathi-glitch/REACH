@@ -1,9 +1,12 @@
 """Receiver profile schemas."""
 
+from typing import Literal
 from pydantic import BaseModel, Field
 
 from app.schemas.auth import GeoCoordinatesSchema
 from app.schemas.donation import DonationCategory
+
+UrgencyLevel = Literal["Low", "Medium", "High", "Critical"]
 
 
 class ReceiverProfileSchema(BaseModel):
@@ -17,3 +20,6 @@ class ReceiverProfileSchema(BaseModel):
         default_factory=lambda: ["Food", "Clothes", "Essentials"]
     )
     preferredRadiusKm: int = Field(default=12, ge=1, le=50)
+    urgencyLevel: UrgencyLevel = "Medium"
+    beneficiariesCount: int = Field(default=25, ge=1, le=50000)
+    collectionReady: bool = True

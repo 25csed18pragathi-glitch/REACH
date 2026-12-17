@@ -9,10 +9,12 @@ import app.models  # noqa: F401 - ensure all ORM models are registered on Base
 from app.api.routes.auth import router as auth_router
 from app.api.routes.donations import router as donations_router
 from app.api.routes.health import router as health_router
+from app.api.routes.matching import router as matching_router
+from app.api.routes.notifications import router as notifications_router
 from app.api.routes.receiver import router as receiver_router
 from app.api.routes.requests import router as requests_router
 from app.core.config import settings
-from app.db.seed import seed_demo_data
+from app.db.seed import ensure_schema_updates, seed_demo_data
 from app.db.session import Base, SessionLocal, engine
 
 
@@ -20,6 +22,7 @@ from app.db.session import Base, SessionLocal, engine
 async def lifespan(_: FastAPI):
     """Initialize database tables and seed demo records on startup."""
     Base.metadata.create_all(bind=engine)
+    ensure_schema_updates(engine)
     db = SessionLocal()
     try:
         seed_demo_data(db)
@@ -48,6 +51,8 @@ app.include_router(auth_router)
 app.include_router(donations_router)
 app.include_router(receiver_router)
 app.include_router(requests_router)
+app.include_router(matching_router)
+app.include_router(notifications_router)
 
 
 @app.get("/", tags=["root"])

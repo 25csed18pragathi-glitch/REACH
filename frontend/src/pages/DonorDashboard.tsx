@@ -2,6 +2,7 @@ import {
   Check,
   ClipboardList,
   Edit3,
+  GitCompareArrows,
   LayoutDashboard,
   MapPin,
   Package,
@@ -30,6 +31,10 @@ import {
   updateDonationStatus,
   updateRequestStatus,
 } from "../api/donationApi";
+import {
+  allocateResource,
+  getMatchedReceiversForDonation,
+} from "../api/matchingApi";
 import { DashboardLayout } from "../components/layout/DashboardLayout";
 import type { SidebarNavItem } from "../components/layout/Sidebar";
 import { MapView } from "../components/shared/MapView";
@@ -53,13 +58,15 @@ import type {
   CreateDonationPayload,
   Donation,
   DonationCategory,
+  DonationReceiversResponse,
   DonationRequest,
   DonationStatus,
   FoodStorageType,
   GeoCoordinates,
+  MatchedReceiver,
 } from "../types";
 
-type DonorTab = "overview" | "create" | "donations" | "requests";
+type DonorTab = "overview" | "create" | "donations" | "matching" | "requests";
 
 const DEFAULT_COORDS: GeoCoordinates = { lat: 12.9784, lng: 77.6408 };
 
@@ -120,6 +127,20 @@ export function DonorDashboard() {
   // Delete confirmation modal
   const [deleteTarget, setDeleteTarget] = useState<Donation | null>(null);
 
+  // Resource Matching state
+  const [selectedMatchDonationId, setSelectedMatchDonationId] =
+    useState<string>("");
+  const [matchedReceiversData, setMatchedReceiversData] =
+    useState<DonationReceiversResponse | null>(null);
+  const [loadingMatches, setLoadingMatches] = useState(false);
+  const [matchError, setMatchError] = useState<string | null>(null);
+  const [allocateTarget, setAllocateTarget] = useState<MatchedReceiver | null>(
+    null
+  );
+  const [allocateQty, setAllocateQty] = useState("1");
+  const [allocateNotes, setAllocateNotes] = useState("");
+  const [allocating, setAllocating] = useState(false);
+
   const loadData = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -141,6 +162,95 @@ export function DonorDashboard() {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  const loadMatchesForDonation = useCallback(async (donationId: string) => {
+    if (!donationId) {
+      setMatchedReceiversData(null);
+      return;
+    }
+    setLoadingMatches(true);
+    setMatchError(null);
+    try {
+      const res = await getMatchedReceiversForDonation(donationId);
+      setMatchedReceiversData(res);
+    } catch (err) {
+      setMatchError(
+        extractApiErrorMessage(err, "Failed to find suitable receivers.")
+      );
+    } finally {
+      setLoadingMatches(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const available = donations.filter(
+      (d) => d.status === "Available" && d.remainingQuantity > 0
+    );
+    if (
+      activeTab === "matching" &&
+      available.length > 0 &&
+      !selectedMatchDonationId
+    ) {
+      const firstId = available[0].id;
+      setSelectedMatchDonationId(firstId);
+      loadMatchesForDonation(firstId);
+    }
+  }, [activeTab, donations, selectedMatchDonationId, loadMatchesForDonation]);
+
+  const openAllocateModal = (receiver: MatchedReceiver) => {
+    if (!matchedReceiversData) return;
+    const defaultQty = Math.max(
+      1,
+      Math.min(
+        receiver.requestedQuantity ?? receiver.requiredQuantity,
+        matchedReceiversData.remainingQuantity
+      )
+    );
+    setAllocateTarget(receiver);
+    setAllocateQty(String(defaultQty));
+    setAllocateNotes("");
+  };
+
+  const handleConfirmAllocation = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!allocateTarget || !matchedReceiversData) return;
+    const qty = Number(allocateQty);
+    if (
+      !Number.isFinite(qty) ||
+      qty <= 0 ||
+      qty > matchedReceiversData.remainingQuantity
+    ) {
+      toast.error(
+        "Invalid Allocation Quantity",
+        `Enter a quantity between 1 and ${matchedReceiversData.remainingQuantity}.`
+      );
+      return;
+    }
+
+    setAllocating(true);
+    try {
+      const alloc = await allocateResource({
+        donationId: matchedReceiversData.donationId,
+        receiverId: allocateTarget.receiverId,
+        allocatedQuantity: qty,
+        requestId: allocateTarget.existingRequestId,
+        requirementId: allocateTarget.requirementId,
+        idempotencyKey: `ui-${matchedReceiversData.donationId}-${allocateTarget.receiverId}-${Date.now()}`,
+        notes: allocateNotes.trim() || undefined,
+      });
+      toast.success(
+        "Resource Allocated",
+        `Allocated ${alloc.allocatedQuantity} ${alloc.unit} to ${alloc.receiverName}.`
+      );
+      setAllocateTarget(null);
+      await loadData();
+      await loadMatchesForDonation(matchedReceiversData.donationId);
+    } catch (err) {
+      toast.error("Allocation Failed", extractApiErrorMessage(err));
+    } finally {
+      setAllocating(false);
+    }
+  };
 
   const resetForm = () => {
     setEditingId(null);
@@ -370,6 +480,11 @@ export function DonorDashboard() {
       label: "Posted Donations",
       icon: <Package className="h-4 w-4" />,
       badge: donations.length,
+    },
+    {
+      id: "matching",
+      label: "Matched Receivers",
+      icon: <GitCompareArrows className="h-4 w-4" />,
     },
     {
       id: "requests",
@@ -1029,6 +1144,200 @@ export function DonorDashboard() {
             </div>
           )}
 
+          {/* Matched Receivers & Partial Allocation Tab */}
+          {activeTab === "matching" && (
+            <div className="space-y-6">
+              <Card>
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                  <div className="flex-1 max-w-md">
+                    <Select
+                      label="Select Available Donation to Match"
+                      value={selectedMatchDonationId}
+                      onChange={(e) => {
+                        const id = e.target.value;
+                        setSelectedMatchDonationId(id);
+                        loadMatchesForDonation(id);
+                      }}
+                      options={[
+                        ...donations
+                          .filter(
+                            (d) =>
+                              d.status === "Available" &&
+                              d.remainingQuantity > 0
+                          )
+                          .map((d) => ({
+                            value: d.id,
+                            label: `${d.title} (${d.remainingQuantity} ${d.unit} left)`,
+                          })),
+                      ]}
+                    />
+                  </div>
+                  {selectedMatchDonationId && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() =>
+                        loadMatchesForDonation(selectedMatchDonationId)
+                      }
+                    >
+                      Refresh Matches
+                    </Button>
+                  )}
+                </div>
+              </Card>
+
+              {donations.filter(
+                (d) => d.status === "Available" && d.remainingQuantity > 0
+              ).length === 0 ? (
+                <EmptyState
+                  title="No available donations to match"
+                  description="Post an available donation with remaining quantity to view matched receivers."
+                />
+              ) : loadingMatches ? (
+                <PageLoader label="Finding best receiver matches..." />
+              ) : matchError ? (
+                <ErrorState
+                  message={matchError}
+                  onRetry={() =>
+                    loadMatchesForDonation(selectedMatchDonationId)
+                  }
+                />
+              ) : matchedReceiversData &&
+                matchedReceiversData.matchedReceivers.length === 0 ? (
+                <EmptyState
+                  title="No eligible receivers within range"
+                  description="No receivers currently match this donation's category, pickup deadline, and radius."
+                />
+              ) : (
+                matchedReceiversData && (
+                  <div className="grid md:grid-cols-2 gap-4">
+                    {matchedReceiversData.matchedReceivers.map((m) => (
+                      <Card
+                        key={m.receiverId}
+                        className="flex flex-col justify-between border-emerald-200/70"
+                      >
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <Badge tone="emerald">
+                                Match: {m.matchScore}%
+                              </Badge>
+                              <Badge
+                                tone={
+                                  m.urgency === "Critical" ||
+                                  m.urgency === "High"
+                                    ? "amber"
+                                    : "slate"
+                                }
+                              >
+                                {m.urgency} Urgency
+                              </Badge>
+                            </div>
+                            <span className="text-xs font-semibold text-sky-700">
+                              {m.distanceKm} km away
+                            </span>
+                          </div>
+
+                          <h3 className="mt-3 text-lg font-semibold text-slate-900">
+                            {m.organization}
+                          </h3>
+                          <p className="text-xs text-slate-500">
+                            Contact: {m.receiverName} · Zone:{" "}
+                            {m.approximateLocation}
+                          </p>
+
+                          <div className="mt-3 grid grid-cols-2 gap-2 text-xs bg-slate-50 border border-slate-100 rounded-lg p-3">
+                            <div>
+                              <span className="text-slate-400 block">
+                                Required / Requested
+                              </span>
+                              <strong className="text-slate-900">
+                                {m.requestedQuantity ?? m.requiredQuantity}{" "}
+                                {matchedReceiversData.unit}
+                              </strong>
+                            </div>
+                            <div>
+                              <span className="text-slate-400 block">
+                                Beneficiaries
+                              </span>
+                              <strong className="text-slate-900">
+                                {m.beneficiariesCount} people
+                              </strong>
+                            </div>
+                            <div>
+                              <span className="text-slate-400 block">
+                                Request Status
+                              </span>
+                              <strong className="text-slate-900">
+                                {m.existingRequestStatus || "Matched Need"}
+                              </strong>
+                            </div>
+                            <div>
+                              <span className="text-slate-400 block">
+                                Allocated Qty
+                              </span>
+                              <strong className="text-emerald-700">
+                                {m.allocatedQuantity ?? 0}{" "}
+                                {matchedReceiversData.unit}
+                              </strong>
+                            </div>
+                          </div>
+
+                          <ul className="mt-3 space-y-1">
+                            {m.reasons.slice(0, 3).map((reason, idx) => (
+                              <li
+                                key={idx}
+                                className="text-xs text-slate-600 flex items-start gap-1.5"
+                              >
+                                <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                                <span>{reason}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+
+                        <div className="mt-4 pt-4 border-t border-slate-100 flex items-center justify-end gap-2">
+                          {m.existingRequestId &&
+                            m.existingRequestStatus === "Pending" && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => {
+                                  const reqObj = requests.find(
+                                    (r) => r.id === m.existingRequestId
+                                  );
+                                  if (reqObj) {
+                                    handleRequestAction(reqObj, "Rejected");
+                                  }
+                                }}
+                              >
+                                Reject
+                              </Button>
+                            )}
+                          <Button
+                            size="sm"
+                            disabled={
+                              matchedReceiversData.remainingQuantity <= 0 ||
+                              Boolean(
+                                m.existingRequestStatus &&
+                                  ["Approved", "In Transit", "Fulfilled"].includes(
+                                    m.existingRequestStatus
+                                  )
+                              )
+                            }
+                            onClick={() => openAllocateModal(m)}
+                          >
+                            Allocate Resource
+                          </Button>
+                        </div>
+                      </Card>
+                    ))}
+                  </div>
+                )
+              )}
+            </div>
+          )}
+
           {/* Receiver Requests & Allocation Tab */}
           {activeTab === "requests" && (
             <div className="space-y-4">
@@ -1067,6 +1376,66 @@ export function DonorDashboard() {
             Delete Listing
           </Button>
         </div>
+      </Modal>
+
+      {/* Partial / Full Allocation Modal */}
+      <Modal
+        open={Boolean(allocateTarget && matchedReceiversData)}
+        onClose={() => setAllocateTarget(null)}
+        title="Allocate Resources"
+        subtitle={
+          allocateTarget && matchedReceiversData
+            ? `${matchedReceiversData.donationTitle} → ${allocateTarget.organization}`
+            : undefined
+        }
+      >
+        {allocateTarget && matchedReceiversData && (
+          <form onSubmit={handleConfirmAllocation} className="space-y-4">
+            <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 text-xs text-slate-700 space-y-1">
+              <p>
+                <strong>Available remaining:</strong>{" "}
+                {matchedReceiversData.remainingQuantity}{" "}
+                {matchedReceiversData.unit}
+              </p>
+              <p>
+                <strong>Receiver requirement:</strong>{" "}
+                {allocateTarget.requestedQuantity ??
+                  allocateTarget.requiredQuantity}{" "}
+                {matchedReceiversData.unit} ({allocateTarget.urgency} urgency)
+              </p>
+            </div>
+
+            <Input
+              label={`Quantity to Allocate (max ${matchedReceiversData.remainingQuantity} ${matchedReceiversData.unit})`}
+              type="number"
+              min={1}
+              max={matchedReceiversData.remainingQuantity}
+              required
+              value={allocateQty}
+              onChange={(e) => setAllocateQty(e.target.value)}
+            />
+
+            <Input
+              label="Allocation Notes (Optional)"
+              placeholder="Pickup window or packaging instructions"
+              value={allocateNotes}
+              onChange={(e) => setAllocateNotes(e.target.value)}
+            />
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setAllocateTarget(null)}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" loading={allocating}>
+                Confirm Allocation
+              </Button>
+            </div>
+          </form>
+        )}
       </Modal>
     </DashboardLayout>
   );
