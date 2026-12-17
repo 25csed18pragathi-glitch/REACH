@@ -282,7 +282,7 @@ def get_admin_dashboard(db: Session) -> dict:
         1 for d in deliveries if d["deliveryStatus"] in ACTIVE_DELIVERY_STATUSES
     )
     completed_deliveries = sum(
-        1 for d in deliveries if d["deliveryStatus"] == "Completed"
+        1 for d in deliveries if d["deliveryStatus"] in ("Completed", "Delivered")
     )
 
     total_resources_distributed = round(
@@ -1462,7 +1462,9 @@ def generate_admin_report(
         or (d.status == "Available" and get_effective_expiry(d) <= now)
     ]
     completed_deliveries = sum(
-        1 for d in filtered_deliveries if d["deliveryStatus"] == "Completed"
+        1
+        for d in filtered_deliveries
+        if d["deliveryStatus"] in ("Completed", "Delivered")
     )
     delivery_completion_rate = (
         round((completed_deliveries / len(filtered_deliveries)) * 100.0, 1)

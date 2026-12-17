@@ -16,7 +16,10 @@ from app.schemas.matching import (
 )
 from app.schemas.receiver import ReceiverProfileSchema
 from app.schemas.request import DonationRequestOut
-from app.services.geo import mask_location_for_privacy
+from app.services.geo import (
+    mask_coordinates_for_privacy,
+    mask_location_for_privacy,
+)
 
 
 def parse_optional_iso(value: str | None) -> datetime | None:
@@ -40,11 +43,15 @@ def serialize_user(user: User) -> UserOut:
         phone=user.phone,
         address=user.address,
         coordinates=GeoCoordinatesSchema(lat=user.lat, lng=user.lng),
+        volunteerAvailable=user.volunteer_available,
+        maxTravelKm=user.max_travel_km,
     )
 
 
 def serialize_donation(
-    donation: Donation, distance_km: float | None = None
+    donation: Donation,
+    distance_km: float | None = None,
+    mask_location: bool = False,
 ) -> DonationOut:
     food_safety = None
     if donation.food_safety is not None:
@@ -63,6 +70,13 @@ def serialize_donation(
         else "Community Donor"
     )
 
+    if mask_location:
+        out_lat, out_lng = mask_coordinates_for_privacy(donation.lat, donation.lng)
+        out_location = mask_location_for_privacy(donation.location)
+    else:
+        out_lat, out_lng = donation.lat, donation.lng
+        out_location = donation.location
+
     return DonationOut(
         id=donation.id,
         donorId=donation.donor_id,
@@ -75,8 +89,8 @@ def serialize_donation(
         description=donation.description,
         imageUrl=donation.image_url,
         condition=donation.condition,
-        location=donation.location,
-        coordinates=GeoCoordinatesSchema(lat=donation.lat, lng=donation.lng),
+        location=out_location,
+        coordinates=GeoCoordinatesSchema(lat=out_lat, lng=out_lng),
         pickupDeadline=donation.pickup_deadline.isoformat(),
         status=donation.status,  # type: ignore[arg-type]
         foodSafety=food_safety,

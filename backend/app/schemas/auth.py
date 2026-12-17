@@ -21,6 +21,8 @@ class UserOut(BaseModel):
     phone: str | None = None
     address: str | None = None
     coordinates: GeoCoordinatesSchema | None = None
+    volunteerAvailable: bool = True
+    maxTravelKm: float = 15.0
 
 
 class RegisterRequest(BaseModel):
@@ -31,6 +33,7 @@ class RegisterRequest(BaseModel):
     organization: str | None = Field(default=None, max_length=150)
     phone: str | None = Field(default=None, max_length=40)
     address: str | None = Field(default=None, max_length=255)
+    coordinates: GeoCoordinatesSchema | None = None
 
 
 class LoginRequest(BaseModel):

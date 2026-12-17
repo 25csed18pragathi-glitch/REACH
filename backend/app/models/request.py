@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 import uuid
 
-from sqlalchemy import DateTime, Float, ForeignKey, String, Text
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
@@ -45,6 +45,14 @@ class DonationRequest(Base):
         String(32), nullable=True, index=True
     )
     delivery_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    live_location_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
+    volunteer_lat: Mapped[float | None] = mapped_column(Float, nullable=True)
+    volunteer_lng: Mapped[float | None] = mapped_column(Float, nullable=True)
+    volunteer_location_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),

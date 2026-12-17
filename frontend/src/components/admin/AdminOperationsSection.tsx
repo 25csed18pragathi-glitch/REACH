@@ -37,6 +37,7 @@ const DELIVERY_STATUS_OPTIONS: DeliveryStatus[] = [
   "Pickup In Progress",
   "Picked Up",
   "In Transit",
+  "Delivered",
   "Completed",
   "Failed",
   "Cancelled",
@@ -392,7 +393,7 @@ export function AdminDeliveriesSection({
   };
 
   const getDeliveryTone = (st: DeliveryStatus) => {
-    if (st === "Completed") return "emerald";
+    if (st === "Completed" || st === "Delivered") return "emerald";
     if (st === "Failed" || st === "Cancelled") return "rose";
     if (st === "Assigned" || st === "Accepted") return "amber";
     return "sky";

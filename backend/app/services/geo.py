@@ -35,3 +35,23 @@ def mask_location_for_privacy(address: str | None) -> str:
 def mask_coordinates_for_privacy(lat: float, lng: float) -> tuple[float, float]:
     """Round coordinates to ~1.1 km precision for pre-allocation map privacy."""
     return round(lat, 2), round(lng, 2)
+
+
+def estimate_travel_minutes(distance_km: float, avg_speed_kmh: float = 24.0) -> int:
+    """Estimate road travel duration in minutes from Haversine distance."""
+    if distance_km <= 0:
+        return 1
+    return max(2, int(round((distance_km / avg_speed_kmh) * 60.0)))
+
+
+def build_osm_navigation_url(
+    pickup_lat: float,
+    pickup_lng: float,
+    dropoff_lat: float,
+    dropoff_lng: float,
+) -> str:
+    """Generate a free OpenStreetMap directions URL (no API key or paid map service)."""
+    return (
+        "https://www.openstreetmap.org/directions"
+        f"?engine=fossgis_osrm_car&route={pickup_lat}%2C{pickup_lng}%3B{dropoff_lat}%2C{dropoff_lng}"
+    )

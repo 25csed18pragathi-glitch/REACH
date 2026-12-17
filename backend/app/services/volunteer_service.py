@@ -10,7 +10,13 @@ from app.models.matching import ResourceAllocation
 from app.models.request import DonationRequest
 from app.models.user import User
 from app.services.allocation_service import restore_allocation_inventory
-from app.services.geo import haversine_distance_km
+from app.services.geo import (
+    build_osm_navigation_url,
+    estimate_travel_minutes,
+    haversine_distance_km,
+    mask_coordinates_for_privacy,
+    mask_location_for_privacy,
+)
 from app.services.notification_service import create_notification
 
 DELIVERY_STATUSES = (
@@ -19,10 +25,13 @@ DELIVERY_STATUSES = (
     "Pickup In Progress",
     "Picked Up",
     "In Transit",
+    "Delivered",
     "Completed",
     "Failed",
     "Cancelled",
 )
+
+COMPLETED_DELIVERY_STATUSES = {"Completed", "Delivered"}
 
 ACTIVE_DELIVERY_STATUSES = {
     "Assigned",
@@ -107,6 +116,10 @@ def _build_delivery_record(
     updated_at: datetime,
     request_id: str | None = None,
     allocation_id: str | None = None,
+    live_location_enabled: bool = False,
+    volunteer_lat: float | None = None,
+    volunteer_lng: float | None = None,
+    volunteer_location_updated_at: datetime | None = None,
 ) -> dict:
     donor = donation.donor if donation else None
     computed_distance = distance_km
@@ -119,6 +132,19 @@ def _build_delivery_record(
         explicit_delivery_status=explicit_delivery_status,
         parent_status=parent_status,
         assigned_volunteer_id=volunteer.id if volunteer else None,
+    )
+
+    p_lat = donation.lat if donation else 12.9716
+    p_lng = donation.lng if donation else 77.5946
+    d_lat = receiver.lat if receiver else 12.9716
+    d_lng = receiver.lng if receiver else 77.5946
+    dist_val = computed_distance or 0.0
+
+    is_live_active = (
+        live_location_enabled
+        and effective_status in ACTIVE_DELIVERY_STATUSES
+        and volunteer_lat is not None
+        and volunteer_lng is not None
     )
 
     return {
@@ -135,23 +161,42 @@ def _build_delivery_record(
         "donorId": donation.donor_id if donation else "",
         "donorName": (donor.organization or donor.name) if donor else "Community Donor",
         "pickupLocation": donation.location if donation else "",
+        "approximatePickupLocation": mask_location_for_privacy(
+            donation.location if donation else None
+        ),
         "pickupCoordinates": {
-            "lat": donation.lat if donation else 12.9716,
-            "lng": donation.lng if donation else 77.5946,
+            "lat": p_lat,
+            "lng": p_lng,
         },
         "receiverId": receiver.id if receiver else "",
         "receiverName": (
             (receiver.organization or receiver.name) if receiver else "Community Receiver"
         ),
         "deliveryLocation": (receiver.address or "Bengaluru") if receiver else "",
+        "approximateDeliveryLocation": mask_location_for_privacy(
+            receiver.address if receiver else None
+        ),
         "deliveryCoordinates": {
-            "lat": receiver.lat if receiver else 12.9716,
-            "lng": receiver.lng if receiver else 77.5946,
+            "lat": d_lat,
+            "lng": d_lng,
         },
-        "distanceKm": computed_distance or 0.0,
+        "distanceKm": dist_val,
+        "estimatedMinutes": estimate_travel_minutes(dist_val),
+        "navigationUrl": build_osm_navigation_url(p_lat, p_lng, d_lat, d_lng),
         "assignedVolunteerId": volunteer.id if volunteer else None,
         "assignedVolunteerName": volunteer.name if volunteer else None,
         "assignedVolunteerPhone": volunteer.phone if volunteer else None,
+        "liveLocationEnabled": bool(
+            live_location_enabled and effective_status in ACTIVE_DELIVERY_STATUSES
+        ),
+        "volunteerCoordinates": (
+            {"lat": volunteer_lat, "lng": volunteer_lng} if is_live_active else None
+        ),
+        "volunteerLocationUpdatedAt": (
+            volunteer_location_updated_at.isoformat()
+            if is_live_active and volunteer_location_updated_at
+            else None
+        ),
         "deliveryStatus": effective_status,
         "workflowStatus": parent_status,
         "deliveryNotes": delivery_notes,
@@ -209,6 +254,24 @@ def list_all_deliveries(
             distance_km=alloc.distance_km,
             created_at=alloc.created_at,
             updated_at=alloc.updated_at,
+            live_location_enabled=bool(
+                alloc.live_location_enabled
+                or (req_obj.live_location_enabled if req_obj else False)
+            ),
+            volunteer_lat=(
+                alloc.volunteer_lat
+                if alloc.volunteer_lat is not None
+                else (req_obj.volunteer_lat if req_obj else None)
+            ),
+            volunteer_lng=(
+                alloc.volunteer_lng
+                if alloc.volunteer_lng is not None
+                else (req_obj.volunteer_lng if req_obj else None)
+            ),
+            volunteer_location_updated_at=(
+                alloc.volunteer_location_updated_at
+                or (req_obj.volunteer_location_updated_at if req_obj else None)
+            ),
         )
         deliveries.append(record)
 
@@ -249,6 +312,10 @@ def list_all_deliveries(
             distance_km=None,
             created_at=req.created_at,
             updated_at=req.updated_at,
+            live_location_enabled=req.live_location_enabled,
+            volunteer_lat=req.volunteer_lat,
+            volunteer_lng=req.volunteer_lng,
+            volunteer_location_updated_at=req.volunteer_location_updated_at,
         )
         deliveries.append(record)
 
@@ -384,7 +451,7 @@ def assign_volunteer_to_delivery(
         parent_status=(alloc.status if alloc else req.status),  # type: ignore[union-attr]
         assigned_volunteer_id=prev_volunteer_id,
     )
-    if current_status in ("Completed", "Cancelled"):
+    if current_status in (*COMPLETED_DELIVERY_STATUSES, "Cancelled"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Cannot reassign a delivery that is already {current_status}.",
@@ -473,10 +540,10 @@ def update_delivery_status(
         ),
     )
 
-    if prev_status == "Completed" and next_delivery_status != "Completed":
+    if prev_status in COMPLETED_DELIVERY_STATUSES and next_delivery_status not in COMPLETED_DELIVERY_STATUSES:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cannot modify or cancel a delivery that is already Completed.",
+            detail=f"Cannot modify or cancel a delivery that is already {prev_status}.",
         )
 
     if prev_status == "Cancelled" and next_delivery_status != "Cancelled":
@@ -491,22 +558,35 @@ def update_delivery_status(
             if prev_status != "Cancelled":
                 restore_allocation_inventory(db, allocation=alloc, request=req)
             if alloc is not None:
+                alloc.live_location_enabled = False
+                alloc.volunteer_lat = None
+                alloc.volunteer_lng = None
+                alloc.volunteer_location_updated_at = None
                 if notes is not None:
                     alloc.delivery_notes = notes.strip() or None
                 alloc.updated_at = now
             if req is not None:
+                req.live_location_enabled = False
+                req.volunteer_lat = None
+                req.volunteer_lng = None
+                req.volunteer_location_updated_at = None
                 if notes is not None:
                     req.delivery_notes = notes.strip() or None
                 req.updated_at = now
         else:
+            is_terminal_complete = next_delivery_status in COMPLETED_DELIVERY_STATUSES
             if alloc is not None:
                 alloc.delivery_status = next_delivery_status
                 if notes is not None:
                     alloc.delivery_notes = notes.strip() or None
                 if next_delivery_status in ("Picked Up", "In Transit"):
                     alloc.status = "In Transit"
-                elif next_delivery_status == "Completed":
+                elif is_terminal_complete:
                     alloc.status = "Completed"
+                    alloc.live_location_enabled = False
+                    alloc.volunteer_lat = None
+                    alloc.volunteer_lng = None
+                    alloc.volunteer_location_updated_at = None
                 alloc.updated_at = now
 
             if req is not None:
@@ -515,14 +595,93 @@ def update_delivery_status(
                     req.delivery_notes = notes.strip() or None
                 if next_delivery_status in ("Picked Up", "In Transit"):
                     req.status = "In Transit"
-                elif next_delivery_status == "Completed":
+                elif is_terminal_complete:
                     req.status = "Fulfilled"
+                    req.live_location_enabled = False
+                    req.volunteer_lat = None
+                    req.volunteer_lng = None
+                    req.volunteer_location_updated_at = None
                 req.updated_at = now
 
-            if next_delivery_status == "Completed":
-                donation = alloc.donation if alloc else req.donation  # type: ignore[union-attr]
-                if donation and donation.remaining_quantity == 0:
-                    donation.status = "Picked Up"
+            donation = alloc.donation if alloc else req.donation  # type: ignore[union-attr]
+            receiver_id = alloc.receiver_id if alloc else req.receiver_id  # type: ignore[union-attr]
+            title = donation.title if donation else "Community Resource"
+
+            if is_terminal_complete and donation and donation.remaining_quantity == 0:
+                donation.status = "Picked Up"
+
+            # Emit deduplicated lifecycle notifications on key volunteer milestones
+            if prev_status != next_delivery_status:
+                if next_delivery_status == "Accepted":
+                    if donation:
+                        create_notification(
+                            db,
+                            user_id=donation.donor_id,
+                            event_type="DELIVERY_ACCEPTED",
+                            title="Volunteer Accepted Pickup",
+                            message=f"A volunteer accepted the pickup task for '{title}'.",
+                            related_entity_id=delivery_id,
+                            dedupe_key=f"deliv_accept:{delivery_id}:{donation.donor_id}",
+                        )
+                    create_notification(
+                        db,
+                        user_id=receiver_id,
+                        event_type="DELIVERY_ACCEPTED",
+                        title="Volunteer Accepted Delivery",
+                        message=f"A volunteer accepted delivery of '{title}' to your location.",
+                        related_entity_id=delivery_id,
+                        dedupe_key=f"deliv_accept:{delivery_id}:{receiver_id}",
+                    )
+                elif next_delivery_status == "Picked Up":
+                    if donation:
+                        create_notification(
+                            db,
+                            user_id=donation.donor_id,
+                            event_type="DELIVERY_PICKED_UP",
+                            title="Donation Picked Up",
+                            message=f"Volunteer picked up '{title}' from your pickup point.",
+                            related_entity_id=delivery_id,
+                            dedupe_key=f"deliv_pickup:{delivery_id}:{donation.donor_id}",
+                        )
+                    create_notification(
+                        db,
+                        user_id=receiver_id,
+                        event_type="DELIVERY_PICKED_UP",
+                        title="Resource Picked Up",
+                        message=f"Volunteer has picked up '{title}' and is preparing transit.",
+                        related_entity_id=delivery_id,
+                        dedupe_key=f"deliv_pickup:{delivery_id}:{receiver_id}",
+                    )
+                elif next_delivery_status == "In Transit":
+                    create_notification(
+                        db,
+                        user_id=receiver_id,
+                        event_type="DELIVERY_IN_TRANSIT",
+                        title="Delivery In Transit",
+                        message=f"Your resource '{title}' is now in transit.",
+                        related_entity_id=delivery_id,
+                        dedupe_key=f"deliv_transit:{delivery_id}:{receiver_id}",
+                    )
+                elif is_terminal_complete:
+                    if donation:
+                        create_notification(
+                            db,
+                            user_id=donation.donor_id,
+                            event_type="DELIVERY_COMPLETED",
+                            title="Delivery Completed",
+                            message=f"'{title}' has been successfully delivered to the receiver.",
+                            related_entity_id=delivery_id,
+                            dedupe_key=f"deliv_done:{delivery_id}:{donation.donor_id}",
+                        )
+                    create_notification(
+                        db,
+                        user_id=receiver_id,
+                        event_type="DELIVERY_COMPLETED",
+                        title="Delivery Completed",
+                        message=f"'{title}' has been marked delivered.",
+                        related_entity_id=delivery_id,
+                        dedupe_key=f"deliv_done:{delivery_id}:{receiver_id}",
+                    )
 
         db.commit()
     except HTTPException:
@@ -580,7 +739,7 @@ def list_volunteers_with_stats(
 
         tasks = by_volunteer.get(vol.id, [])
         active_tasks = sum(1 for t in tasks if t["deliveryStatus"] in ACTIVE_DELIVERY_STATUSES)
-        completed = sum(1 for t in tasks if t["deliveryStatus"] == "Completed")
+        completed = sum(1 for t in tasks if t["deliveryStatus"] in COMPLETED_DELIVERY_STATUSES)
         failed = sum(1 for t in tasks if t["deliveryStatus"] == "Failed")
         cancelled = sum(1 for t in tasks if t["deliveryStatus"] == "Cancelled")
         finished = completed + failed + cancelled
@@ -597,6 +756,7 @@ def list_volunteers_with_stats(
                 "isActive": vol.is_active,
                 "accountStatus": vol.account_status,
                 "volunteerAvailable": vol.volunteer_available,
+                "maxTravelKm": vol.max_travel_km,
                 "activeTasksCount": active_tasks,
                 "completedDeliveriesCount": completed,
                 "failedTasksCount": failed,
@@ -607,3 +767,202 @@ def list_volunteers_with_stats(
             }
         )
     return result
+
+
+def find_matching_volunteers(
+    db: Session,
+    *,
+    pickup_lat: float,
+    pickup_lng: float,
+    dropoff_lat: float | None = None,
+    dropoff_lng: float | None = None,
+    max_distance_km: float | None = None,
+    max_workload: int = 5,
+    include_busy: bool = False,
+) -> list[dict]:
+    """Find and rank volunteers by Haversine distance, availability, workload, and max travel distance."""
+    volunteers = (
+        db.query(User)
+        .filter(
+            User.role == "volunteer",
+            User.is_active.is_(True),
+            User.account_status == "active",
+        )
+        .all()
+    )
+    deliveries = list_all_deliveries(db)
+    active_by_vol: dict[str, int] = {}
+    for d in deliveries:
+        vid = d.get("assignedVolunteerId")
+        if vid and d["deliveryStatus"] in ACTIVE_DELIVERY_STATUSES:
+            active_by_vol[vid] = active_by_vol.get(vid, 0) + 1
+
+    delivery_leg_km = (
+        haversine_distance_km(pickup_lat, pickup_lng, dropoff_lat, dropoff_lng)
+        if dropoff_lat is not None and dropoff_lng is not None
+        else 0.0
+    )
+
+    candidates: list[dict] = []
+    for vol in volunteers:
+        if not include_busy and not vol.volunteer_available:
+            continue
+        active_tasks = active_by_vol.get(vol.id, 0)
+        if active_tasks > max_workload:
+            continue
+
+        dist_to_pickup = haversine_distance_km(
+            vol.lat, vol.lng, pickup_lat, pickup_lng
+        )
+        effective_limit = (
+            min(float(vol.max_travel_km), float(max_distance_km))
+            if max_distance_km is not None
+            else float(vol.max_travel_km)
+        )
+        if dist_to_pickup > effective_limit:
+            continue
+
+        total_route_km = round(dist_to_pickup + delivery_leg_km, 1)
+        proximity_score = max(0.0, 1.0 - (dist_to_pickup / max(effective_limit, 1.0)))
+        workload_score = max(0.0, 1.0 - (active_tasks / max(max_workload + 1, 1)))
+        suitability_score = round((0.65 * proximity_score + 0.35 * workload_score) * 100.0, 1)
+
+        candidates.append(
+            {
+                "id": vol.id,
+                "name": vol.name,
+                "organization": vol.organization,
+                "approximateLocation": mask_location_for_privacy(vol.address),
+                "volunteerAvailable": vol.volunteer_available,
+                "maxTravelKm": vol.max_travel_km,
+                "activeTasksCount": active_tasks,
+                "distanceToPickupKm": dist_to_pickup,
+                "deliveryDistanceKm": delivery_leg_km,
+                "totalRouteKm": total_route_km,
+                "estimatedMinutes": estimate_travel_minutes(total_route_km),
+                "suitabilityScore": suitability_score,
+            }
+        )
+
+    candidates.sort(key=lambda c: (-c["suitabilityScore"], c["distanceToPickupKm"], c["activeTasksCount"]))
+    return candidates
+
+
+def serialize_delivery_for_actor(
+    record: dict,
+    *,
+    actor: User,
+) -> dict:
+    """Enforce location privacy so exact addresses and live volunteer coords are shared only with authorized participants."""
+    out = dict(record)
+    is_admin = actor.role == "admin"
+    is_donor_owner = actor.id == record.get("donorId")
+    is_receiver_owner = actor.id == record.get("receiverId")
+    is_assigned_volunteer = actor.id == record.get("assignedVolunteerId")
+    is_authorized_participant = (
+        is_admin or is_donor_owner or is_receiver_owner or is_assigned_volunteer
+    )
+
+    if not is_authorized_participant:
+        # Unassigned volunteer browsing open tasks sees masked neighborhood & rounded pins
+        p_lat, p_lng = mask_coordinates_for_privacy(
+            record["pickupCoordinates"]["lat"],
+            record["pickupCoordinates"]["lng"],
+        )
+        d_lat, d_lng = mask_coordinates_for_privacy(
+            record["deliveryCoordinates"]["lat"],
+            record["deliveryCoordinates"]["lng"],
+        )
+        out["pickupLocation"] = record.get("approximatePickupLocation") or "Local Neighborhood"
+        out["deliveryLocation"] = record.get("approximateDeliveryLocation") or "Local Neighborhood"
+        out["pickupCoordinates"] = {"lat": p_lat, "lng": p_lng}
+        out["deliveryCoordinates"] = {"lat": d_lat, "lng": d_lng}
+        out["navigationUrl"] = None
+        out["volunteerCoordinates"] = None
+        out["volunteerLocationUpdatedAt"] = None
+        out["liveLocationEnabled"] = False
+
+    return out
+
+
+def update_delivery_live_location(
+    db: Session,
+    *,
+    delivery_id: str,
+    volunteer: User,
+    live_location_enabled: bool,
+    lat: float | None = None,
+    lng: float | None = None,
+) -> dict:
+    """Update live volunteer coordinates for an active delivery with explicit user permission."""
+    alloc, req = _resolve_delivery_targets(db, delivery_id)
+    assigned_id = (
+        (alloc.assigned_volunteer_id if alloc else None)
+        or (req.assigned_volunteer_id if req else None)
+    )
+    if assigned_id != volunteer.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the volunteer assigned to this delivery can share live location.",
+        )
+
+    current_status = derive_delivery_status(
+        explicit_delivery_status=(
+            (alloc.delivery_status if alloc else None)
+            or (req.delivery_status if req else None)
+        ),
+        parent_status=(alloc.status if alloc else req.status),  # type: ignore[union-attr]
+        assigned_volunteer_id=assigned_id,
+    )
+    if current_status not in ACTIVE_DELIVERY_STATUSES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Cannot update live location when delivery status is {current_status}.",
+        )
+
+    if live_location_enabled and (lat is None or lng is None):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Valid coordinates are required when live location sharing is enabled.",
+        )
+
+    now = datetime.now(timezone.utc)
+    if live_location_enabled and lat is not None and lng is not None:
+        volunteer.lat = lat
+        volunteer.lng = lng
+        volunteer.location_updated_at = now
+        if alloc is not None:
+            alloc.live_location_enabled = True
+            alloc.volunteer_lat = lat
+            alloc.volunteer_lng = lng
+            alloc.volunteer_location_updated_at = now
+            alloc.updated_at = now
+        if req is not None:
+            req.live_location_enabled = True
+            req.volunteer_lat = lat
+            req.volunteer_lng = lng
+            req.volunteer_location_updated_at = now
+            req.updated_at = now
+    else:
+        if alloc is not None:
+            alloc.live_location_enabled = False
+            alloc.volunteer_lat = None
+            alloc.volunteer_lng = None
+            alloc.volunteer_location_updated_at = None
+            alloc.updated_at = now
+        if req is not None:
+            req.live_location_enabled = False
+            req.volunteer_lat = None
+            req.volunteer_lng = None
+            req.volunteer_location_updated_at = None
+            req.updated_at = now
+
+    db.commit()
+    all_deliveries = list_all_deliveries(db)
+    updated = next(
+        (d for d in all_deliveries if d["id"] == delivery_id or d["sourceId"] == (alloc.id if alloc else req.id)),  # type: ignore[union-attr]
+        None,
+    )
+    if updated is None:
+        raise HTTPException(status_code=500, detail="Failed to reload delivery.")
+    return serialize_delivery_for_actor(updated, actor=volunteer)

@@ -17,6 +17,7 @@ interface AuthContextValue {
   isMockAuth: boolean;
   login: (payload: LoginPayload) => Promise<User>;
   register: (payload: RegisterPayload) => Promise<User>;
+  updateUser: (nextUser: User) => void;
   logout: () => void;
 }
 
@@ -70,6 +71,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [persistSession]
   );
 
+  const updateUser = useCallback((nextUser: User) => {
+    localStorage.setItem(AUTH_USER_KEY, JSON.stringify(nextUser));
+    setUser(nextUser);
+  }, []);
+
   const logout = useCallback(() => {
     localStorage.removeItem(AUTH_TOKEN_KEY);
     localStorage.removeItem(AUTH_USER_KEY);
@@ -86,9 +92,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isMockAuth,
       login,
       register,
+      updateUser,
       logout,
     }),
-    [user, token, isMockAuth, login, register, logout]
+    [user, token, isMockAuth, login, register, updateUser, logout]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -124,6 +124,14 @@ class ResourceAllocation(Base):
         String(32), nullable=True, index=True
     )  # Assigned, Accepted, Pickup In Progress, Picked Up, In Transit, Completed, Failed, Cancelled
     delivery_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    live_location_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
+    volunteer_lat: Mapped[float | None] = mapped_column(Float, nullable=True)
+    volunteer_lng: Mapped[float | None] = mapped_column(Float, nullable=True)
+    volunteer_location_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     idempotency_key: Mapped[str | None] = mapped_column(
         String(128), unique=True, nullable=True
     )

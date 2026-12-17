@@ -41,6 +41,8 @@ export interface User {
   phone?: string;
   address?: string;
   coordinates?: GeoCoordinates;
+  volunteerAvailable?: boolean;
+  maxTravelKm?: number;
 }
 
 export interface AuthResponse {
@@ -63,6 +65,7 @@ export interface RegisterPayload {
   organization?: string;
   phone?: string;
   address?: string;
+  coordinates?: GeoCoordinates;
 }
 
 export interface FoodSafetyDetails {
@@ -326,6 +329,7 @@ export type DeliveryStatus =
   | "Pickup In Progress"
   | "Picked Up"
   | "In Transit"
+  | "Delivered"
   | "Completed"
   | "Failed"
   | "Cancelled";
@@ -475,20 +479,43 @@ export interface AdminDeliveryRecord {
   donorId: string;
   donorName: string;
   pickupLocation: string;
+  approximatePickupLocation?: string;
   pickupCoordinates: GeoCoordinates;
   receiverId: string;
   receiverName: string;
   deliveryLocation: string;
+  approximateDeliveryLocation?: string;
   deliveryCoordinates: GeoCoordinates;
   distanceKm: number;
+  estimatedMinutes?: number;
+  navigationUrl?: string | null;
+  distanceToPickupKm?: number;
   assignedVolunteerId?: string | null;
   assignedVolunteerName?: string | null;
   assignedVolunteerPhone?: string | null;
+  liveLocationEnabled?: boolean;
+  volunteerCoordinates?: GeoCoordinates | null;
+  volunteerLocationUpdatedAt?: string | null;
   deliveryStatus: DeliveryStatus;
   workflowStatus: string;
   deliveryNotes?: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface MatchedVolunteer {
+  id: string;
+  name: string;
+  organization?: string | null;
+  approximateLocation: string;
+  volunteerAvailable: boolean;
+  maxTravelKm: number;
+  activeTasksCount: number;
+  distanceToPickupKm: number;
+  deliveryDistanceKm: number;
+  totalRouteKm: number;
+  estimatedMinutes: number;
+  suitabilityScore: number;
 }
 
 export interface AdminAlert {

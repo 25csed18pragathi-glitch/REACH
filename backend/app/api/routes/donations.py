@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.core.security import require_roles
 from app.db.session import get_db
 from app.models.donation import Donation, FoodSafetyDetail
+from app.models.matching import ResourceAllocation
 from app.models.request import DonationRequest
 from app.models.user import User
 from app.schemas.donation import (
@@ -70,13 +71,33 @@ def get_nearby_donations(
     lng: float = Query(..., ge=-180, le=180),
     radius_km: float = Query(default=12.0, ge=1, le=50),
     categories: str = Query(default=""),
-    _: User = Depends(require_roles("receiver", "volunteer", "admin")),
+    current_user: User = Depends(require_roles("receiver", "volunteer", "admin")),
     db: Session = Depends(get_db),
 ) -> list[DonationOut]:
-    """Find available donations within the requested radius and categories."""
+    """Find available donations within the requested radius and categories (privacy-masked pre-allocation)."""
     allowed_categories = {
         c.strip() for c in categories.split(",") if c.strip()
     }
+
+    approved_donation_ids: set[str] = set()
+    if current_user.role == "receiver":
+        approved_donation_ids = {
+            r.donation_id
+            for r in db.query(DonationRequest)
+            .filter(
+                DonationRequest.receiver_id == current_user.id,
+                DonationRequest.status.in_(["Approved", "In Transit", "Fulfilled"]),
+            )
+            .all()
+        } | {
+            a.donation_id
+            for a in db.query(ResourceAllocation)
+            .filter(
+                ResourceAllocation.receiver_id == current_user.id,
+                ResourceAllocation.status != "Cancelled",
+            )
+            .all()
+        }
 
     query = (
         db.query(Donation)
@@ -90,7 +111,13 @@ def get_nearby_donations(
     for donation in query.all():
         distance = haversine_distance_km(lat, lng, donation.lat, donation.lng)
         if distance <= radius_km:
-            matched.append((distance, serialize_donation(donation, distance)))
+            should_mask = (
+                current_user.role == "receiver"
+                and donation.id not in approved_donation_ids
+            ) or current_user.role == "volunteer"
+            matched.append(
+                (distance, serialize_donation(donation, distance, mask_location=should_mask))
+            )
 
     matched.sort(key=lambda item: item[0])
     return [item[1] for item in matched]

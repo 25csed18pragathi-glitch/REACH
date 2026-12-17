@@ -39,6 +39,12 @@ class User(Base):
     volunteer_available: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True
     )
+    max_travel_km: Mapped[float] = mapped_column(
+        Float, nullable=False, default=15.0
+    )
+    location_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),

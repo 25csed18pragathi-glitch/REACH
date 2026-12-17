@@ -47,6 +47,8 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> AuthRes
         organization=payload.organization.strip() if payload.organization else None,
         phone=payload.phone.strip() if payload.phone else None,
         address=payload.address.strip() if payload.address else "Bengaluru",
+        lat=payload.coordinates.lat if payload.coordinates else 12.9716,
+        lng=payload.coordinates.lng if payload.coordinates else 77.5946,
     )
     db.add(user)
     db.flush()

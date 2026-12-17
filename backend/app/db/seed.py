@@ -52,6 +52,8 @@ def ensure_schema_updates(engine: Engine) -> None:
                 "suspension_reason": "TEXT",
                 "suspended_at": "TIMESTAMP",
                 "volunteer_available": "BOOLEAN NOT NULL DEFAULT TRUE",
+                "max_travel_km": "FLOAT NOT NULL DEFAULT 15.0",
+                "location_updated_at": "TIMESTAMP",
             },
         )
     )
@@ -63,6 +65,10 @@ def ensure_schema_updates(engine: Engine) -> None:
                 "assigned_volunteer_id": "VARCHAR(64)",
                 "delivery_status": "VARCHAR(32)",
                 "delivery_notes": "TEXT",
+                "live_location_enabled": "BOOLEAN NOT NULL DEFAULT FALSE",
+                "volunteer_lat": "FLOAT",
+                "volunteer_lng": "FLOAT",
+                "volunteer_location_updated_at": "TIMESTAMP",
             },
         )
     )
@@ -74,6 +80,10 @@ def ensure_schema_updates(engine: Engine) -> None:
                 "assigned_volunteer_id": "VARCHAR(64)",
                 "delivery_status": "VARCHAR(32)",
                 "delivery_notes": "TEXT",
+                "live_location_enabled": "BOOLEAN NOT NULL DEFAULT FALSE",
+                "volunteer_lat": "FLOAT",
+                "volunteer_lng": "FLOAT",
+                "volunteer_location_updated_at": "TIMESTAMP",
             },
         )
     )
