@@ -86,7 +86,7 @@ export function Navbar({
       : user?.role === "volunteer"
         ? "/volunteer"
         : user?.role === "admin"
-          ? "/matching"
+          ? "/admin"
           : "/donor";
 
   return (
@@ -167,6 +167,18 @@ export function Navbar({
           >
             Matching
           </Link>
+          {user?.role === "admin" && (
+            <Link
+              to="/admin"
+              className={`hover:text-emerald-700 ${
+                location.pathname.startsWith("/admin")
+                  ? "text-emerald-700 font-semibold"
+                  : ""
+              }`}
+            >
+              Admin
+            </Link>
+          )}
         </nav>
 
         <div className="hidden md:flex items-center gap-3">
@@ -327,6 +339,15 @@ export function Navbar({
             >
               Matching
             </Link>
+            {user?.role === "admin" && (
+              <Link
+                to="/admin"
+                onClick={() => setMobileMenuOpen(false)}
+                className="py-1.5 hover:text-emerald-700"
+              >
+                Admin
+              </Link>
+            )}
           </div>
           <div className="pt-3 border-t border-slate-100 flex items-center gap-2">
             {isAuthenticated && user ? (

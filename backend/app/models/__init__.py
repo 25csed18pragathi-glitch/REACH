@@ -1,5 +1,6 @@
 """ORM models package."""
 
+from app.models.audit_log import AdminAuditLog
 from app.models.donation import Donation, FoodSafetyDetail
 from app.models.matching import Notification, ReceiverRequirement, ResourceAllocation
 from app.models.request import DonationRequest
@@ -14,4 +15,5 @@ __all__ = [
     "ReceiverRequirement",
     "ResourceAllocation",
     "Notification",
+    "AdminAuditLog",
 ]

@@ -100,6 +100,7 @@ export function AuthPage() {
     }
     if (userRole === "receiver") navigate("/receiver", { replace: true });
     else if (userRole === "volunteer") navigate("/volunteer", { replace: true });
+    else if (userRole === "admin") navigate("/admin", { replace: true });
     else navigate("/donor", { replace: true });
   };
 
@@ -399,7 +400,7 @@ export function AuthPage() {
               <p className="text-xs font-medium text-slate-500 text-center mb-3">
                 Quick Demo Access (temporary local fallback when auth API is pending)
               </p>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <Button
                   type="button"
                   variant="outline"
@@ -423,6 +424,14 @@ export function AuthPage() {
                   onClick={() => handleDemoLogin("volunteer")}
                 >
                   Demo Volunteer
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => handleDemoLogin("admin")}
+                >
+                  Demo Admin
                 </Button>
               </div>
             </div>

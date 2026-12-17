@@ -28,6 +28,17 @@ class User(Base):
     address: Mapped[str | None] = mapped_column(String(255), nullable=True)
     lat: Mapped[float] = mapped_column(Float, nullable=False, default=12.9716)
     lng: Mapped[float] = mapped_column(Float, nullable=False, default=77.5946)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    account_status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="active", index=True
+    )
+    suspension_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    suspended_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    volunteer_available: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
@@ -38,7 +49,10 @@ class User(Base):
         "Donation", back_populates="donor", cascade="all, delete-orphan"
     )
     requests = relationship(
-        "DonationRequest", back_populates="receiver", cascade="all, delete-orphan"
+        "DonationRequest",
+        foreign_keys="DonationRequest.receiver_id",
+        back_populates="receiver",
+        cascade="all, delete-orphan",
     )
     receiver_preference = relationship(
         "ReceiverPreference",

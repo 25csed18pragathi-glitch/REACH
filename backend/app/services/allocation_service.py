@@ -306,3 +306,106 @@ def allocate_resource(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Allocation transaction failed and was rolled back.",
         ) from exc
+
+
+def restore_allocation_inventory(
+    db: Session,
+    *,
+    allocation: ResourceAllocation | None = None,
+    request: DonationRequest | None = None,
+) -> float:
+    """Safely restore donation remaining_quantity and receiver requirement progress on cancellation/rejection.
+
+    Returns the quantity restored (0.0 if already cancelled, completed, or never allocated).
+    Does not commit; caller owns the surrounding transaction.
+    """
+    alloc = allocation
+    req = request
+
+    if alloc is None and req is not None:
+        alloc = (
+            db.query(ResourceAllocation)
+            .filter(ResourceAllocation.request_id == req.id)
+            .first()
+        )
+    if req is None and alloc is not None and alloc.request_id:
+        req = (
+            db.query(DonationRequest)
+            .filter(DonationRequest.id == alloc.request_id)
+            .first()
+        )
+
+    now = datetime.now(timezone.utc)
+
+    if alloc is not None:
+        # Never restore inventory for completed or already-cancelled allocations
+        if alloc.status in ("Completed", "Cancelled") or alloc.delivery_status == "Completed":
+            return 0.0
+
+        restore_qty = max(0.0, float(alloc.allocated_quantity or 0.0))
+        donation = alloc.donation or (
+            db.query(Donation).filter(Donation.id == alloc.donation_id).first()
+        )
+        if donation is not None and restore_qty > 0:
+            donation.remaining_quantity = min(
+                donation.quantity, donation.remaining_quantity + restore_qty
+            )
+            if donation.status == "Reserved" and donation.remaining_quantity > 0:
+                donation.status = "Available"
+
+        if alloc.requirement_id and restore_qty > 0:
+            req_row = (
+                db.query(ReceiverRequirement)
+                .filter(ReceiverRequirement.id == alloc.requirement_id)
+                .first()
+            )
+            if req_row is not None:
+                req_row.fulfilled_quantity = max(
+                    0.0, req_row.fulfilled_quantity - restore_qty
+                )
+                if req_row.fulfilled_quantity <= 0:
+                    req_row.status = "Open"
+                elif req_row.fulfilled_quantity < req_row.required_quantity:
+                    req_row.status = "Partially Fulfilled"
+                else:
+                    req_row.status = "Fulfilled"
+
+        alloc.status = "Cancelled"
+        alloc.delivery_status = "Cancelled"
+        alloc.updated_at = now
+
+        if req is not None and req.status != "Fulfilled":
+            req.allocated_quantity = None
+            req.status = "Rejected"
+            req.delivery_status = "Cancelled"
+            req.updated_at = now
+
+        return restore_qty
+
+    if req is not None:
+        # Only standalone requests that actually deducted inventory should restore it
+        if req.status not in ("Approved", "In Transit"):
+            if req.status == "Pending":
+                req.status = "Rejected"
+                req.delivery_status = "Cancelled"
+                req.updated_at = now
+            return 0.0
+
+        restore_qty = max(0.0, float(req.allocated_quantity or 0.0))
+        donation = req.donation or (
+            db.query(Donation).filter(Donation.id == req.donation_id).first()
+        )
+        if donation is not None and restore_qty > 0:
+            donation.remaining_quantity = min(
+                donation.quantity, donation.remaining_quantity + restore_qty
+            )
+            if donation.status == "Reserved" and donation.remaining_quantity > 0:
+                donation.status = "Available"
+
+        req.allocated_quantity = None
+        req.status = "Rejected"
+        req.delivery_status = "Cancelled"
+        req.updated_at = now
+        return restore_qty
+
+    return 0.0

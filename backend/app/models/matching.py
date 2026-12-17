@@ -114,6 +114,16 @@ class ResourceAllocation(Base):
     status: Mapped[str] = mapped_column(
         String(32), nullable=False, default="Allocated", index=True
     )  # Allocated, In Transit, Completed, Cancelled
+    assigned_volunteer_id: Mapped[str | None] = mapped_column(
+        String(64),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    delivery_status: Mapped[str | None] = mapped_column(
+        String(32), nullable=True, index=True
+    )  # Assigned, Accepted, Pickup In Progress, Picked Up, In Transit, Completed, Failed, Cancelled
+    delivery_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     idempotency_key: Mapped[str | None] = mapped_column(
         String(128), unique=True, nullable=True
     )
@@ -135,6 +145,7 @@ class ResourceAllocation(Base):
         "User", foreign_keys=[receiver_id], back_populates="allocations_received"
     )
     allocated_by = relationship("User", foreign_keys=[allocated_by_id])
+    assigned_volunteer = relationship("User", foreign_keys=[assigned_volunteer_id])
     request = relationship("DonationRequest")
     requirement = relationship("ReceiverRequirement", back_populates="allocations")
 

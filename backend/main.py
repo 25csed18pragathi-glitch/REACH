@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 import app.models  # noqa: F401 - ensure all ORM models are registered on Base
+from app.api.routes.admin import router as admin_router
 from app.api.routes.auth import router as auth_router
 from app.api.routes.donations import router as donations_router
 from app.api.routes.health import router as health_router
@@ -53,6 +54,7 @@ app.include_router(receiver_router)
 app.include_router(requests_router)
 app.include_router(matching_router)
 app.include_router(notifications_router)
+app.include_router(admin_router)
 
 
 @app.get("/", tags=["root"])

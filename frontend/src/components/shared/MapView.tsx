@@ -10,10 +10,18 @@ export interface MapMarkerItem {
   tone?: "emerald" | "sky" | "amber";
 }
 
+export interface MapRouteLine {
+  id: string;
+  from: GeoCoordinates;
+  to: GeoCoordinates;
+  color?: string;
+}
+
 interface MapViewProps {
   center: GeoCoordinates;
   zoom?: number;
   markers?: MapMarkerItem[];
+  routes?: MapRouteLine[];
   radiusKm?: number;
   onSelectLocation?: (coords: GeoCoordinates) => void;
   onMarkerClick?: (markerId: string) => void;
@@ -40,6 +48,7 @@ export function MapView({
   center,
   zoom = 12,
   markers = [],
+  routes = [],
   radiusKm,
   onSelectLocation,
   onMarkerClick,
@@ -139,7 +148,22 @@ export function MapView({
 
       marker.addTo(group);
     });
-  }, [center, markers, radiusKm, onMarkerClick]);
+
+    routes.forEach((route) => {
+      L.polyline(
+        [
+          [route.from.lat, route.from.lng],
+          [route.to.lat, route.to.lng],
+        ],
+        {
+          color: route.color || "#0284c7",
+          weight: 3,
+          dashArray: "6 6",
+          opacity: 0.85,
+        }
+      ).addTo(group);
+    });
+  }, [center, markers, routes, radiusKm, onMarkerClick]);
 
   return (
     <div

@@ -16,10 +16,14 @@ from app.schemas.request import (
     RequestCreate,
     RequestStatusUpdate,
 )
-from app.services.allocation_service import allocate_resource
+from app.services.allocation_service import (
+    allocate_resource,
+    restore_allocation_inventory,
+)
 from app.services.matching_engine import get_effective_expiry
 from app.services.notification_service import create_notification
 from app.services.serializers import serialize_request
+from app.services.volunteer_service import sync_request_delivery_transition
 
 router = APIRouter(prefix="/requests", tags=["requests"])
 
@@ -210,20 +214,9 @@ def update_request_status(
 
     if next_status == "Rejected":
         if prev_status in ("Approved", "In Transit"):
-            restored = req.allocated_quantity or req.requested_quantity
-            donation.remaining_quantity = min(
-                donation.quantity, donation.remaining_quantity + restored
-            )
-            if donation.status == "Reserved" and donation.remaining_quantity > 0:
-                donation.status = "Available"
-            req.allocated_quantity = None
-            linked_alloc = (
-                db.query(ResourceAllocation)
-                .filter(ResourceAllocation.request_id == req.id)
-                .first()
-            )
-            if linked_alloc is not None:
-                linked_alloc.status = "Cancelled"
+            restore_allocation_inventory(db, request=req)
+        else:
+            req.delivery_status = "Cancelled"
 
         create_notification(
             db,
@@ -238,13 +231,7 @@ def update_request_status(
         )
 
     elif next_status == "In Transit":
-        linked_alloc = (
-            db.query(ResourceAllocation)
-            .filter(ResourceAllocation.request_id == req.id)
-            .first()
-        )
-        if linked_alloc is not None:
-            linked_alloc.status = "In Transit"
+        sync_request_delivery_transition(db, req, next_status, current_user)
 
     elif next_status == "Fulfilled":
         if req.allocated_quantity is None:
@@ -257,13 +244,7 @@ def update_request_status(
                 request_id=req.id,
                 notes=req.notes,
             )
-        linked_alloc = (
-            db.query(ResourceAllocation)
-            .filter(ResourceAllocation.request_id == req.id)
-            .first()
-        )
-        if linked_alloc is not None:
-            linked_alloc.status = "Completed"
+        sync_request_delivery_transition(db, req, next_status, current_user)
         if donation.remaining_quantity == 0:
             donation.status = "Picked Up"
 
