@@ -1,0 +1,57 @@
+import { Navigate, Route, Routes } from "react-router-dom";
+import { ProtectedRoute } from "./components/auth/ProtectedRoute";
+import { ToastContainer } from "./components/ui/ToastContainer";
+import { AuthPage } from "./pages/AuthPage";
+import { DonorDashboard } from "./pages/DonorDashboard";
+import { LandingPage } from "./pages/LandingPage";
+import { NotFoundPage } from "./pages/NotFoundPage";
+import { ReceiverDashboard } from "./pages/ReceiverDashboard";
+import { VolunteerPage } from "./pages/VolunteerPage";
+
+export function App() {
+  return (
+    <>
+      <Routes>
+        <Route path="/" element={<LandingPage />} />
+        <Route path="/auth" element={<AuthPage />} />
+        <Route path="/login" element={<Navigate to="/auth?mode=login" replace />} />
+        <Route
+          path="/register"
+          element={<Navigate to="/auth?mode=register" replace />}
+        />
+
+        <Route
+          path="/donor"
+          element={
+            <ProtectedRoute allowedRoles={["donor"]}>
+              <DonorDashboard />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/receiver"
+          element={
+            <ProtectedRoute allowedRoles={["receiver"]}>
+              <ReceiverDashboard />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/volunteer"
+          element={
+            <ProtectedRoute allowedRoles={["volunteer"]}>
+              <VolunteerPage />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route path="*" element={<NotFoundPage />} />
+      </Routes>
+      <ToastContainer />
+    </>
+  );
+}
+
+export default App;

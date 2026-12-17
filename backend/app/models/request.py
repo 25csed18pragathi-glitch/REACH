@@ -1,0 +1,51 @@
+"""DonationRequest SQLAlchemy model."""
+
+from datetime import datetime, timezone
+import uuid
+
+from sqlalchemy import DateTime, Float, ForeignKey, String, Text
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db.session import Base
+
+
+class DonationRequest(Base):
+    """Represents a receiver's full or partial claim on a donation."""
+
+    __tablename__ = "donation_requests"
+
+    id: Mapped[str] = mapped_column(
+        String(64), primary_key=True, default=lambda: str(uuid.uuid4())
+    )
+    donation_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("donations.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    receiver_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    requested_quantity: Mapped[float] = mapped_column(Float, nullable=False)
+    allocated_quantity: Mapped[float | None] = mapped_column(Float, nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="Pending", index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    donation = relationship("Donation", back_populates="requests")
+    receiver = relationship("User", back_populates="requests")

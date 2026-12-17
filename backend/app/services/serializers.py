@@ -1,0 +1,133 @@
+"""ORM-to-Pydantic serialization and datetime parsing helpers."""
+
+from datetime import datetime, timezone
+import json
+
+from app.models.donation import Donation
+from app.models.request import DonationRequest
+from app.models.user import ReceiverPreference, User
+from app.schemas.auth import GeoCoordinatesSchema, UserOut
+from app.schemas.donation import DonationOut, FoodSafetyDetailsSchema
+from app.schemas.receiver import ReceiverProfileSchema
+from app.schemas.request import DonationRequestOut
+
+
+def parse_optional_iso(value: str | None) -> datetime | None:
+    """Parse an optional ISO-8601 datetime string into a UTC-aware datetime."""
+    if not value:
+        return None
+    normalized = value.replace("Z", "+00:00")
+    dt = datetime.fromisoformat(normalized)
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+def serialize_user(user: User) -> UserOut:
+    return UserOut(
+        id=user.id,
+        name=user.name,
+        email=user.email,
+        role=user.role,  # type: ignore[arg-type]
+        organization=user.organization,
+        phone=user.phone,
+        address=user.address,
+        coordinates=GeoCoordinatesSchema(lat=user.lat, lng=user.lng),
+    )
+
+
+def serialize_donation(
+    donation: Donation, distance_km: float | None = None
+) -> DonationOut:
+    food_safety = None
+    if donation.food_safety is not None:
+        fs = donation.food_safety
+        food_safety = FoodSafetyDetailsSchema(
+            storageType=fs.storage_type,  # type: ignore[arg-type]
+            preparedAt=fs.prepared_at.isoformat() if fs.prepared_at else None,
+            expiresAt=fs.expires_at.isoformat() if fs.expires_at else None,
+            allergens=fs.allergens,
+            hygieneConfirmed=fs.hygiene_confirmed,
+        )
+
+    donor_display = (
+        donation.donor.organization or donation.donor.name
+        if donation.donor
+        else "Community Donor"
+    )
+
+    return DonationOut(
+        id=donation.id,
+        donorId=donation.donor_id,
+        donorName=donor_display,
+        title=donation.title,
+        category=donation.category,  # type: ignore[arg-type]
+        quantity=donation.quantity,
+        remainingQuantity=donation.remaining_quantity,
+        unit=donation.unit,
+        description=donation.description,
+        imageUrl=donation.image_url,
+        condition=donation.condition,
+        location=donation.location,
+        coordinates=GeoCoordinatesSchema(lat=donation.lat, lng=donation.lng),
+        pickupDeadline=donation.pickup_deadline.isoformat(),
+        status=donation.status,  # type: ignore[arg-type]
+        foodSafety=food_safety,
+        createdAt=donation.created_at.isoformat(),
+        distanceKm=distance_km,
+    )
+
+
+def serialize_request(req: DonationRequest) -> DonationRequestOut:
+    donation = req.donation
+    receiver = req.receiver
+    donor_display = (
+        donation.donor.organization or donation.donor.name
+        if donation and donation.donor
+        else "Community Donor"
+    )
+    receiver_display = (
+        receiver.organization or receiver.name
+        if receiver
+        else "Community Receiver"
+    )
+
+    return DonationRequestOut(
+        id=req.id,
+        donationId=req.donation_id,
+        donationTitle=donation.title if donation else "Donation",
+        donationCategory=(
+            donation.category if donation else "Essentials"
+        ),  # type: ignore[arg-type]
+        donorName=donor_display,
+        receiverId=req.receiver_id,
+        receiverName=receiver_display,
+        requestedQuantity=req.requested_quantity,
+        allocatedQuantity=req.allocated_quantity,
+        unit=donation.unit if donation else "units",
+        pickupLocation=donation.location if donation else "",
+        notes=req.notes,
+        status=req.status,  # type: ignore[arg-type]
+        createdAt=req.created_at.isoformat(),
+        updatedAt=req.updated_at.isoformat(),
+    )
+
+
+def serialize_receiver_profile(
+    user: User, pref: ReceiverPreference
+) -> ReceiverProfileSchema:
+    try:
+        categories = json.loads(pref.required_categories)
+    except json.JSONDecodeError:
+        categories = ["Food", "Clothes", "Essentials"]
+
+    return ReceiverProfileSchema(
+        userId=user.id,
+        name=user.name,
+        organization=user.organization or user.name,
+        phone=user.phone or "",
+        address=user.address or "",
+        coordinates=GeoCoordinatesSchema(lat=user.lat, lng=user.lng),
+        requiredCategories=categories,
+        preferredRadiusKm=pref.preferred_radius_km,
+    )
