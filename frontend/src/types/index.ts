@@ -41,6 +41,8 @@ export interface User {
   phone?: string;
   address?: string;
   coordinates?: GeoCoordinates;
+  volunteerAvailable?: boolean;
+  maxTravelKm?: number;
 }
 
 export interface AuthResponse {
@@ -63,6 +65,7 @@ export interface RegisterPayload {
   organization?: string;
   phone?: string;
   address?: string;
+  coordinates?: GeoCoordinates;
 }
 
 export interface FoodSafetyDetails {
@@ -316,4 +319,366 @@ export interface HealthResponse {
   service: string;
   version: string;
   database: string;
+}
+
+export type AccountStatus = "active" | "inactive" | "suspended";
+
+export type DeliveryStatus =
+  | "Assigned"
+  | "Accepted"
+  | "Pickup In Progress"
+  | "Picked Up"
+  | "In Transit"
+  | "Delivered"
+  | "Completed"
+  | "Failed"
+  | "Cancelled";
+
+export interface PaginatedResponse<T> {
+  items: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+export interface AdminUserRecord extends User {
+  isActive: boolean;
+  accountStatus: AccountStatus;
+  suspensionReason?: string | null;
+  suspendedAt?: string | null;
+  volunteerAvailable: boolean;
+  createdAt: string;
+}
+
+export interface AdminUserDetail {
+  user: AdminUserRecord;
+  donationsCount: number;
+  requestsCount: number;
+  allocationsCount: number;
+  volunteerDeliveriesCount: number;
+  recentDonations: Donation[];
+  recentRequests: DonationRequest[];
+  recentAllocations: ResourceAllocation[];
+  volunteerDeliveries: AdminDeliveryRecord[];
+  auditHistory: Array<{
+    id: string;
+    action: string;
+    adminName: string;
+    details?: string | null;
+    createdAt: string;
+  }>;
+}
+
+export interface AdminDonorRecord extends AdminUserRecord {
+  totalDonations: number;
+  activeDonations: number;
+  completedDonations: number;
+  expiredDonations: number;
+  totalUnitsPosted: number;
+  distributedUnits: number;
+  isInactiveDonor: boolean;
+  issuesCount: number;
+}
+
+export interface AdminDonorDetail {
+  donor: AdminUserRecord;
+  stats: {
+    totalDonations: number;
+    activeDonations: number;
+    completedDonations: number;
+    expiredDonations: number;
+    rejectedRequestsCount: number;
+    totalUnitsPosted: number;
+    distributedUnits: number;
+  };
+  donations: Donation[];
+  issues: Array<{
+    id: string;
+    type: string;
+    severity: string;
+    message: string;
+    createdAt: string;
+  }>;
+}
+
+export interface AdminReceiverRecord extends AdminUserRecord {
+  urgencyLevel: UrgencyLevel;
+  beneficiariesCount: number;
+  preferredRadiusKm: number;
+  collectionReady: boolean;
+  openRequirementsCount: number;
+  fulfilledRequirementsCount: number;
+  submittedRequestsCount: number;
+  allocationsCount: number;
+  hasUrgentNeeds: boolean;
+}
+
+export interface AdminReceiverDetail {
+  receiver: AdminUserRecord;
+  profile: ReceiverProfile;
+  requirements: ReceiverRequirement[];
+  requests: DonationRequest[];
+  allocations: ResourceAllocation[];
+}
+
+export interface AdminVolunteerRecord {
+  id: string;
+  name: string;
+  email: string;
+  phone?: string | null;
+  organization?: string | null;
+  address?: string | null;
+  isActive: boolean;
+  accountStatus: AccountStatus;
+  volunteerAvailable: boolean;
+  activeTasksCount: number;
+  completedDeliveriesCount: number;
+  failedTasksCount: number;
+  cancelledTasksCount: number;
+  totalAssignedCount: number;
+  completionRate: number;
+  createdAt: string;
+}
+
+export interface AdminVolunteerDetail {
+  volunteer: AdminVolunteerRecord;
+  deliveries: AdminDeliveryRecord[];
+}
+
+export interface AdminDonationRecord extends Donation {
+  requestsCount: number;
+  allocationsCount: number;
+  isExpired: boolean;
+  effectiveExpiry: string;
+}
+
+export interface AdminDonationDetail {
+  donation: Donation;
+  requests: DonationRequest[];
+  allocations: ResourceAllocation[];
+}
+
+export interface AdminAllocationRecord extends ResourceAllocation {
+  isPartial: boolean;
+  deliveryStatus?: DeliveryStatus | null;
+  assignedVolunteerId?: string | null;
+}
+
+export interface AdminDeliveryRecord {
+  id: string;
+  sourceType: "allocation" | "request";
+  sourceId: string;
+  allocationId?: string | null;
+  requestId?: string | null;
+  donationId: string;
+  donationTitle: string;
+  donationCategory: DonationCategory;
+  quantity: number;
+  unit: string;
+  donorId: string;
+  donorName: string;
+  pickupLocation: string;
+  approximatePickupLocation?: string;
+  pickupCoordinates: GeoCoordinates;
+  receiverId: string;
+  receiverName: string;
+  deliveryLocation: string;
+  approximateDeliveryLocation?: string;
+  deliveryCoordinates: GeoCoordinates;
+  distanceKm: number;
+  estimatedMinutes?: number;
+  navigationUrl?: string | null;
+  distanceToPickupKm?: number;
+  assignedVolunteerId?: string | null;
+  assignedVolunteerName?: string | null;
+  assignedVolunteerPhone?: string | null;
+  liveLocationEnabled?: boolean;
+  volunteerCoordinates?: GeoCoordinates | null;
+  volunteerLocationUpdatedAt?: string | null;
+  deliveryStatus: DeliveryStatus;
+  workflowStatus: string;
+  deliveryNotes?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MatchedVolunteer {
+  id: string;
+  name: string;
+  organization?: string | null;
+  approximateLocation: string;
+  volunteerAvailable: boolean;
+  maxTravelKm: number;
+  activeTasksCount: number;
+  distanceToPickupKm: number;
+  deliveryDistanceKm: number;
+  totalRouteKm: number;
+  estimatedMinutes: number;
+  suitabilityScore: number;
+}
+
+export interface AdminAlert {
+  id: string;
+  severity: "critical" | "warning" | "info";
+  category: string;
+  title: string;
+  message: string;
+  relatedEntityId?: string | null;
+  createdAt: string;
+}
+
+export interface AdminDashboardData {
+  kpis: {
+    totalUsers: number;
+    totalDonors: number;
+    totalReceivers: number;
+    totalVolunteers: number;
+    activeUsers: number;
+    suspendedUsers: number;
+    totalDonations: number;
+    totalFoodDonations: number;
+    availableDonations: number;
+    pendingRequests: number;
+    approvedRequests: number;
+    successfulAllocations: number;
+    activeDeliveries: number;
+    completedDeliveries: number;
+    cancelledDonations: number;
+    expiredDonations: number;
+    totalResourcesDistributed: number;
+    estimatedFoodWastagePrevented: number;
+  };
+  charts: {
+    userRegistrationTrends: Array<{
+      date: string;
+      donors: number;
+      receivers: number;
+      volunteers: number;
+      total: number;
+    }>;
+    donationsOverTime: Array<{
+      date: string;
+      count: number;
+      units: number;
+      foodCount: number;
+    }>;
+    resourceDistributionByCategory: CategoryStat[];
+    donationStatusDistribution: Array<{ status: string; count: number }>;
+    requestsVsAllocations: Array<{
+      category: string;
+      requests: number;
+      allocations: number;
+    }>;
+    volunteerPerformance: Array<{
+      name: string;
+      activeTasks: number;
+      completedDeliveries: number;
+      failedOrCancelled: number;
+      completionRate: number;
+    }>;
+    monthlyFoodDistributionTrends: Array<{
+      month: string;
+      donatedUnits: number;
+      distributedUnits: number;
+    }>;
+  };
+  recentActivities: Array<{
+    id: string;
+    type: string;
+    title: string;
+    description: string;
+    timestamp: string;
+  }>;
+  alerts: AdminAlert[];
+}
+
+export interface AdminMatchingOverview {
+  liveRecommendations: Array<{
+    donationId: string;
+    donationTitle: string;
+    category: DonationCategory;
+    remainingQuantity: number;
+    unit: string;
+    receiverId: string;
+    receiverName: string;
+    urgency: UrgencyLevel;
+    distanceKm: number;
+    matchScore: number;
+    scoreBreakdown: ScoreBreakdown;
+    reasons: string[];
+    requirementId?: string | null;
+  }>;
+  unfulfilledRequirements: Array<
+    ReceiverRequirement & { receiverName: string }
+  >;
+  rejectedRequests: DonationRequest[];
+  partialAllocations: ResourceAllocation[];
+  fairnessMetrics: Array<{
+    receiverId: string;
+    receiverName: string;
+    required: number;
+    fulfilled: number;
+    coveragePct: number;
+  }>;
+  rejectedRequestsCount: number;
+  partialAllocationsCount: number;
+  unfulfilledRequirementsCount: number;
+}
+
+export interface AdminNotificationsResponse {
+  notifications: AppNotification[];
+  alerts: AdminAlert[];
+}
+
+export interface AdminReportResponse {
+  filters: {
+    period: "daily" | "weekly" | "monthly";
+    startDate?: string | null;
+    endDate?: string | null;
+    category: string;
+  };
+  summary: {
+    totalDonations: number;
+    totalDonatedUnits: number;
+    totalRequests: number;
+    successfulAllocations: number;
+    totalDistributedUnits: number;
+    expiredResourcesCount: number;
+    expiredUnits: number;
+    estimatedFoodWastagePrevented: number;
+    deliveryCompletionRate: number;
+    totalDeliveries: number;
+    completedDeliveries: number;
+  };
+  timeline: Array<{
+    period: string;
+    donationsCount: number;
+    donatedUnits: number;
+    requestsCount: number;
+    allocationsCount: number;
+    allocatedUnits: number;
+    expiredUnits: number;
+  }>;
+  donorContributions: Array<{
+    donorId: string;
+    donorName: string;
+    donationsCount: number;
+    totalUnits: number;
+    distributedUnits: number;
+  }>;
+  volunteerPerformance: AdminVolunteerRecord[];
+  expiredResources: Donation[];
+}
+
+export interface AdminAuditLogRecord {
+  id: string;
+  adminId: string;
+  adminName: string;
+  adminEmail?: string | null;
+  action: string;
+  targetType: string;
+  targetId: string;
+  details?: Record<string, unknown> | string | null;
+  createdAt: string;
 }

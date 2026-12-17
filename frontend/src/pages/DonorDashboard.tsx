@@ -4,7 +4,6 @@ import {
   Edit3,
   GitCompareArrows,
   LayoutDashboard,
-  MapPin,
   Package,
   PlusCircle,
   ShieldCheck,
@@ -37,7 +36,8 @@ import {
 } from "../api/matchingApi";
 import { DashboardLayout } from "../components/layout/DashboardLayout";
 import type { SidebarNavItem } from "../components/layout/Sidebar";
-import { MapView } from "../components/shared/MapView";
+import { DeliveryTrackingPanel } from "../components/shared/DeliveryTrackingPanel";
+import { LocationPicker } from "../components/shared/LocationPicker";
 import { SearchFilterBar } from "../components/shared/SearchFilterBar";
 import {
   Badge,
@@ -876,32 +876,14 @@ export function DonorDashboard() {
                   />
                 </div>
 
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between text-xs text-slate-600">
-                    <span className="font-medium flex items-center gap-1.5">
-                      <MapPin className="h-3.5 w-3.5 text-emerald-600" />
-                      Click on the map to adjust pickup pin
-                    </span>
-                    <span>
-                      Lat: {coordinates.lat}, Lng: {coordinates.lng}
-                    </span>
-                  </div>
-                  <MapView
-                    center={coordinates}
-                    zoom={13}
-                    markers={[
-                      {
-                        id: "pickup-pin",
-                        coordinates,
-                        title: title || "Pickup Location",
-                        subtitle: locationText,
-                        tone: "emerald",
-                      },
-                    ]}
-                    onSelectLocation={(coords) => setCoordinates(coords)}
-                    heightClassName="h-60"
-                  />
-                </div>
+                <LocationPicker
+                  label="Select exact food pickup location (click map or use current GPS)"
+                  coordinates={coordinates}
+                  onChange={(coords) => setCoordinates(coords)}
+                  pinTitle={title || "Pickup Location"}
+                  pinSubtitle={locationText}
+                  heightClassName="h-60"
+                />
 
                 {/* Food Safety & Storage Details */}
                 {category === "Food" && (
@@ -1340,17 +1322,25 @@ export function DonorDashboard() {
 
           {/* Receiver Requests & Allocation Tab */}
           {activeTab === "requests" && (
-            <div className="space-y-4">
-              <CardHeader
-                title="Receiver Requests & Allocations"
-                subtitle="Review incoming resource claims, approve allocations, and confirm pickups."
-              />
-              <Table
-                columns={requestColumns}
-                data={requests}
-                rowKey={(r) => r.id}
-                emptyTitle="No incoming requests"
-                emptyDescription="When receivers claim full or partial quantities of your donations, their requests appear here."
+            <div className="space-y-6">
+              <div className="space-y-4">
+                <CardHeader
+                  title="Receiver Requests & Allocations"
+                  subtitle="Review incoming resource claims, approve allocations, and confirm pickups."
+                />
+                <Table
+                  columns={requestColumns}
+                  data={requests}
+                  rowKey={(r) => r.id}
+                  emptyTitle="No incoming requests"
+                  emptyDescription="When receivers claim full or partial quantities of your donations, their requests appear here."
+                />
+              </div>
+
+              <DeliveryTrackingPanel
+                role="donor"
+                title="Volunteer Matching & Delivery Tracking"
+                subtitle="Match nearby available volunteers by distance & workload and track pickup-to-delivery routes."
               />
             </div>
           )}

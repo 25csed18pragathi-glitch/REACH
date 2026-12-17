@@ -30,7 +30,9 @@ export function ProtectedRoute({
         ? "/receiver"
         : user.role === "volunteer"
           ? "/volunteer"
-          : "/donor";
+          : user.role === "admin"
+            ? "/admin"
+            : "/donor";
     return <Navigate to={fallbackRoute} replace />;
   }
 

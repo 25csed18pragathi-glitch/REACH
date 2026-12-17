@@ -47,6 +47,8 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> AuthRes
         organization=payload.organization.strip() if payload.organization else None,
         phone=payload.phone.strip() if payload.phone else None,
         address=payload.address.strip() if payload.address else "Bengaluru",
+        lat=payload.coordinates.lat if payload.coordinates else 12.9716,
+        lng=payload.coordinates.lng if payload.coordinates else 77.5946,
     )
     db.add(user)
     db.flush()
@@ -70,6 +72,16 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> AuthResponse:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password.",
+        )
+    if not user.is_active or user.account_status != "active":
+        reason = (
+            f" Reason: {user.suspension_reason}"
+            if user.account_status == "suspended" and user.suspension_reason
+            else ""
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Account is {user.account_status}.{reason}",
         )
 
     token = create_access_token(subject=user.id, role=user.role)

@@ -7,14 +7,23 @@ export interface MapMarkerItem {
   coordinates: GeoCoordinates;
   title: string;
   subtitle?: string;
-  tone?: "emerald" | "sky" | "amber";
+  tone?: "emerald" | "sky" | "amber" | "rose";
+}
+
+export interface MapRouteLine {
+  id: string;
+  from: GeoCoordinates;
+  to: GeoCoordinates;
+  color?: string;
 }
 
 interface MapViewProps {
   center: GeoCoordinates;
   zoom?: number;
   markers?: MapMarkerItem[];
+  routes?: MapRouteLine[];
   radiusKm?: number;
+  autoFitBounds?: boolean;
   onSelectLocation?: (coords: GeoCoordinates) => void;
   onMarkerClick?: (markerId: string) => void;
   heightClassName?: string;
@@ -24,9 +33,10 @@ const PIN_COLORS = {
   emerald: "#059669",
   sky: "#0284c7",
   amber: "#d97706",
+  rose: "#e11d48",
 };
 
-function createPinIcon(tone: "emerald" | "sky" | "amber" = "emerald") {
+function createPinIcon(tone: "emerald" | "sky" | "amber" | "rose" = "emerald") {
   const color = PIN_COLORS[tone];
   return L.divIcon({
     className: "reach-map-pin",
@@ -40,7 +50,9 @@ export function MapView({
   center,
   zoom = 12,
   markers = [],
+  routes = [],
   radiusKm,
+  autoFitBounds = false,
   onSelectLocation,
   onMarkerClick,
   heightClassName = "h-72",
@@ -139,7 +151,29 @@ export function MapView({
 
       marker.addTo(group);
     });
-  }, [center, markers, radiusKm, onMarkerClick]);
+
+    routes.forEach((route) => {
+      L.polyline(
+        [
+          [route.from.lat, route.from.lng],
+          [route.to.lat, route.to.lng],
+        ],
+        {
+          color: route.color || "#0284c7",
+          weight: 3,
+          dashArray: "6 6",
+          opacity: 0.85,
+        }
+      ).addTo(group);
+    });
+
+    if (autoFitBounds && markers.length >= 2) {
+      const bounds = L.latLngBounds(
+        markers.map((m) => [m.coordinates.lat, m.coordinates.lng] as [number, number])
+      );
+      map.fitBounds(bounds, { padding: [32, 32], maxZoom: 15 });
+    }
+  }, [center, markers, routes, radiusKm, autoFitBounds, onMarkerClick]);
 
   return (
     <div

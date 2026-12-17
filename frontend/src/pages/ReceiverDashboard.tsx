@@ -34,6 +34,8 @@ import {
 } from "../api/receiverApi";
 import { DashboardLayout } from "../components/layout/DashboardLayout";
 import type { SidebarNavItem } from "../components/layout/Sidebar";
+import { DeliveryTrackingPanel } from "../components/shared/DeliveryTrackingPanel";
+import { LocationPicker } from "../components/shared/LocationPicker";
 import { MapView } from "../components/shared/MapView";
 import { SearchFilterBar } from "../components/shared/SearchFilterBar";
 import {
@@ -983,17 +985,25 @@ export function ReceiverDashboard() {
 
           {/* My Requests Tab */}
           {activeTab === "requests" && (
-            <div className="space-y-4">
-              <CardHeader
-                title="Track Resource Requests"
-                subtitle="Monitor donor approvals, allocations, and pickup readiness."
-              />
-              <Table
-                columns={requestColumns}
-                data={requests}
-                rowKey={(r) => r.id}
-                emptyTitle="No requests submitted yet"
-                emptyDescription="Browse smart matches to request full or partial quantities."
+            <div className="space-y-6">
+              <div className="space-y-4">
+                <CardHeader
+                  title="Track Resource Requests"
+                  subtitle="Monitor donor approvals, allocations, and pickup readiness."
+                />
+                <Table
+                  columns={requestColumns}
+                  data={requests}
+                  rowKey={(r) => r.id}
+                  emptyTitle="No requests submitted yet"
+                  emptyDescription="Browse smart matches to request full or partial quantities."
+                />
+              </div>
+
+              <DeliveryTrackingPanel
+                role="receiver"
+                title="Live Delivery Progress & Route Map"
+                subtitle="Track delivery milestones (Assigned → Accepted → Picked Up → In Transit → Delivered) and live volunteer location when shared."
               />
             </div>
           )}
@@ -1199,21 +1209,15 @@ export function ReceiverDashboard() {
                   </div>
                 </div>
 
-                <div className="space-y-2">
-                  <p className="text-xs font-medium text-slate-600">
-                    Click on the map to update your search center (Lat:{" "}
-                    {profile.coordinates.lat}, Lng: {profile.coordinates.lng})
-                  </p>
-                  <MapView
-                    center={profile.coordinates}
-                    radiusKm={profile.preferredRadiusKm}
-                    zoom={12}
-                    onSelectLocation={(coords) =>
-                      setProfile({ ...profile, coordinates: coords })
-                    }
-                    heightClassName="h-60"
-                  />
-                </div>
+                <LocationPicker
+                  label="Select your delivery location & search center (click map or use current GPS)"
+                  coordinates={profile.coordinates}
+                  radiusKm={profile.preferredRadiusKm}
+                  onChange={(coords) =>
+                    setProfile({ ...profile, coordinates: coords })
+                  }
+                  heightClassName="h-60"
+                />
 
                 <div className="flex justify-end pt-2 border-t border-slate-200">
                   <Button type="submit" loading={savingProfile}>

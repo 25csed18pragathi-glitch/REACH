@@ -102,6 +102,16 @@ def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User account not found.",
         )
+    if not user.is_active or user.account_status != "active":
+        reason = (
+            f" Reason: {user.suspension_reason}"
+            if user.account_status == "suspended" and user.suspension_reason
+            else ""
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Account is {user.account_status}.{reason}",
+        )
     return user
 
 

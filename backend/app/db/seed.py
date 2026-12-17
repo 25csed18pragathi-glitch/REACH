@@ -14,30 +14,83 @@ from app.models.request import DonationRequest
 from app.models.user import ReceiverPreference, User
 
 
+def _missing_column_statements(
+    inspector, table_name: str, column_defs: dict[str, str]
+) -> list[str]:
+    if table_name not in inspector.get_table_names():
+        return []
+    existing_cols = {col["name"] for col in inspector.get_columns(table_name)}
+    return [
+        f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_ddl}"
+        for col_name, col_ddl in column_defs.items()
+        if col_name not in existing_cols
+    ]
+
+
 def ensure_schema_updates(engine: Engine) -> None:
-    """Safely add RM columns to pre-existing SQLite/PostgreSQL tables if missing."""
+    """Safely add RM and Admin/VM columns to pre-existing SQLite/PostgreSQL tables if missing."""
     inspector = inspect(engine)
-    if "receiver_preferences" in inspector.get_table_names():
-        existing_cols = {
-            col["name"] for col in inspector.get_columns("receiver_preferences")
-        }
-        statements: list[str] = []
-        if "urgency_level" not in existing_cols:
-            statements.append(
-                "ALTER TABLE receiver_preferences ADD COLUMN urgency_level VARCHAR(24) NOT NULL DEFAULT 'Medium'"
-            )
-        if "beneficiaries_count" not in existing_cols:
-            statements.append(
-                "ALTER TABLE receiver_preferences ADD COLUMN beneficiaries_count INTEGER NOT NULL DEFAULT 25"
-            )
-        if "collection_ready" not in existing_cols:
-            statements.append(
-                "ALTER TABLE receiver_preferences ADD COLUMN collection_ready BOOLEAN NOT NULL DEFAULT TRUE"
-            )
-        if statements:
-            with engine.begin() as conn:
-                for sql in statements:
-                    conn.execute(text(sql))
+    statements: list[str] = []
+    statements.extend(
+        _missing_column_statements(
+            inspector,
+            "receiver_preferences",
+            {
+                "urgency_level": "VARCHAR(24) NOT NULL DEFAULT 'Medium'",
+                "beneficiaries_count": "INTEGER NOT NULL DEFAULT 25",
+                "collection_ready": "BOOLEAN NOT NULL DEFAULT TRUE",
+            },
+        )
+    )
+    statements.extend(
+        _missing_column_statements(
+            inspector,
+            "users",
+            {
+                "is_active": "BOOLEAN NOT NULL DEFAULT TRUE",
+                "account_status": "VARCHAR(24) NOT NULL DEFAULT 'active'",
+                "suspension_reason": "TEXT",
+                "suspended_at": "TIMESTAMP",
+                "volunteer_available": "BOOLEAN NOT NULL DEFAULT TRUE",
+                "max_travel_km": "FLOAT NOT NULL DEFAULT 15.0",
+                "location_updated_at": "TIMESTAMP",
+            },
+        )
+    )
+    statements.extend(
+        _missing_column_statements(
+            inspector,
+            "donation_requests",
+            {
+                "assigned_volunteer_id": "VARCHAR(64)",
+                "delivery_status": "VARCHAR(32)",
+                "delivery_notes": "TEXT",
+                "live_location_enabled": "BOOLEAN NOT NULL DEFAULT FALSE",
+                "volunteer_lat": "FLOAT",
+                "volunteer_lng": "FLOAT",
+                "volunteer_location_updated_at": "TIMESTAMP",
+            },
+        )
+    )
+    statements.extend(
+        _missing_column_statements(
+            inspector,
+            "resource_allocations",
+            {
+                "assigned_volunteer_id": "VARCHAR(64)",
+                "delivery_status": "VARCHAR(32)",
+                "delivery_notes": "TEXT",
+                "live_location_enabled": "BOOLEAN NOT NULL DEFAULT FALSE",
+                "volunteer_lat": "FLOAT",
+                "volunteer_lng": "FLOAT",
+                "volunteer_location_updated_at": "TIMESTAMP",
+            },
+        )
+    )
+    if statements:
+        with engine.begin() as conn:
+            for sql in statements:
+                conn.execute(text(sql))
 
 
 def seed_demo_data(db: Session) -> None:
